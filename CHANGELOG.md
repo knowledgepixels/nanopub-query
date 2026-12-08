@@ -1,3 +1,40 @@
+## [1.30.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.1...nanopub-query-1.30.2) (2026-12-08)
+
+### Dependency updates
+
+* **core-deps:** update dependency io.micrometer:micrometer-registry-prometheus to v1.17.3 ([c991005](https://github.com/knowledgepixels/nanopub-query/commit/c9910058216019110eb1a3027822d33282b13b89))
+* **core-deps:** update dependency org.nanopub:nanopub to v1.102.1 ([b0da02e](https://github.com/knowledgepixels/nanopub-query/commit/b0da02edc5b4aba00167385250c0cd43ed753cad))
+* **core-deps:** update dependency org.nanopub:nanopub to v1.97.1 ([be019d8](https://github.com/knowledgepixels/nanopub-query/commit/be019d8a03c6813b2dfef6887ea8a2e1b7475874))
+* **deps:** update dependency maven to v3.10.1 ([80f3311](https://github.com/knowledgepixels/nanopub-query/commit/80f33115bbc0ceced192946e30413dab30590554))
+* **deps:** update dependency maven to v3.10.2 ([27be55e](https://github.com/knowledgepixels/nanopub-query/commit/27be55e4ec11c99361e95fcb1edecb36dc646961))
+* **deps:** update vertx.version to v5.2.3 ([d5f9827](https://github.com/knowledgepixels/nanopub-query/commit/d5f9827e5ffcba90891547ec9709b5af927af7c7))
+
+### Bug Fixes
+
+* evaluate the preset-deactivation check from this cycle's new assignments ([d5a5cc1](https://github.com/knowledgepixels/nanopub-query/commit/d5a5cc144481dfe4be89ab47df11c5fc77134e8c)), closes [#248](https://github.com/knowledgepixels/nanopub-query/issues/248)
+* treat accounts with status capped as approved ([#264](https://github.com/knowledgepixels/nanopub-query/issues/264)) ([1209d61](https://github.com/knowledgepixels/nanopub-query/commit/1209d6144210ec4c9c9eaced81f489b3eb2969d3)), closes [nanopub-registry#119](https://github.com/knowledgepixels/nanopub-registry/issues/119)
+
+### Tests
+
+* **deps:** update dependency org.mockito:mockito-core to v5.25.0 ([28b0d1b](https://github.com/knowledgepixels/nanopub-query/commit/28b0d1b4c81b5ac2828b0951c257d9bfb584b537))
+
+### Build and continuous integration
+
+* **deps:** update actions/setup-java action to v6.2.0 ([7227ba6](https://github.com/knowledgepixels/nanopub-query/commit/7227ba6126d183d9fdb3281c9112e777b51ca731))
+* **deps:** update actions/setup-java action to v6.3.0 ([05404d1](https://github.com/knowledgepixels/nanopub-query/commit/05404d1d7507542b84c832db759053d2b4703378))
+* **deps:** update actions/setup-node action to v7.2.0 ([25e3541](https://github.com/knowledgepixels/nanopub-query/commit/25e35419a6882c0e203a388941ff509b157347e3))
+* **deps:** update dependency com.google.cloud.tools:jib-maven-plugin to v3.5.3 ([aed3407](https://github.com/knowledgepixels/nanopub-query/commit/aed3407b2057de688f228bbf2b5e0abdca3561d0))
+* **deps:** update dependency node to v24.22.3 ([5432032](https://github.com/knowledgepixels/nanopub-query/commit/5432032ea7fc6c49f73e8a5a062dbb57c12969af))
+* **deps:** update dependency node to v24.23.0 ([0243ce9](https://github.com/knowledgepixels/nanopub-query/commit/0243ce9a9c475e4169b32937128d7d8e4fec48b3))
+* **deps:** update dependency org.codehaus.mojo:exec-maven-plugin to v3.7.0 ([a175f8a](https://github.com/knowledgepixels/nanopub-query/commit/a175f8ad05da68f1c62b8b3bb26c70c28fc451fc))
+* **deps:** update dependency semantic-release to v25.0.9 ([93e5049](https://github.com/knowledgepixels/nanopub-query/commit/93e5049b6316f8daf45f46ebac13b237bbe8b028))
+* **deps:** update dependency semantic-release-preconfigured-conventional-commits to v1.1.159 ([ceb14dd](https://github.com/knowledgepixels/nanopub-query/commit/ceb14dde0c5ed20569ce5c7e32af966eb8289d01))
+* **renovate:** rebase PRs only on conflict ([4d02b59](https://github.com/knowledgepixels/nanopub-query/commit/4d02b593d8e64b828e88812b5eb8bd0a1efe526c))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([eb504b3](https://github.com/knowledgepixels/nanopub-query/commit/eb504b34177537f8babaed894431b64146db9173))
+
 ## [1.30.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.0...nanopub-query-1.30.1) (2026-11-05)
 
 ### Bug Fixes
