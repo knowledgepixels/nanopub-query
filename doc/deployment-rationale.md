@@ -212,12 +212,26 @@ identical) plus an upstream report against rdf4j.
 - **`-XX:MaxRAMPercentage`** (`RDF4J_MAX_RAM_PERCENTAGE`, default 50): the container has no `mem_limit`, so the JVM
   default of 25% of *host* RAM applied. Pinning it makes the ceiling explicit and independent of the host the stack
   lands on.
-- **`-XX:+HeapDumpOnOutOfMemoryError`**: `/var/info` is host-mounted (`./data/info`), so the dump survives the exit
-  above and can be opened after the fact. Sized in GB; check free space there before enabling on a small host.
+- **`-XX:+ExplicitGCInvokesConcurrent`**: when a connection closes with an unfinished read, RDF4J calls `System.gc()`
+  up to 10 times so that the read gets cleaned up. By default each call is a full collection that stops the whole
+  server. On 2026-12-11 this happened 1 to 2 times per second and took 50 to 87% of the time on three instances. With
+  the flag the collection runs mostly in the background. In a test with 6.5 GB of live data and 8 threads doing this,
+  other requests waited up to 36 s without the flag and at most 13 ms with it. Don't use `-XX:+DisableExplicitGC`
+  instead: the unfinished reads then stay open.
+- **No `-XX:+HeapDumpOnOutOfMemoryError`**: a dump can be as big as the heap, and RDF4J only restarts once it is
+  written. On 2026-12-11 one took 37 GB and 10 minutes. To get one, switch it on in the running JVM; this lasts until
+  the next restart:
+
+  ```
+  docker compose exec -u tomcat rdf4j sh -c 'jcmd $(pgrep -x java) VM.set_flag HeapDumpOnOutOfMemoryError true'
+  ```
+
+  The dump then goes to `./data/info` on the host (`-XX:HeapDumpPath`), compressed (`-XX:HeapDumpGzipLevel=1`, about a
+  third of the size in a test). Check the free space there first.
 - **`-XX:+PrintConcurrentLocks`**: makes a SIGQUIT (`kill -3`) thread dump include the "Locked ownable synchronizers"
   block, i.e. which thread *owns* each `java.util.concurrent` lock. Without it a plain `kill -3` shows waiters but not
   holders. On 2026-08-05 a dump showed 171 threads parked on one `SailSourceBranch` ReentrantLock with no way to tell
-  who held it, and the image ships a JRE (no jcmd/jstack), so there was no second way to ask. Zero runtime cost until
+  who held it, and the image then had no jcmd or jstack, so there was no second way to ask. Zero runtime cost until
   a dump is requested.
 
 ## Healthcheck
