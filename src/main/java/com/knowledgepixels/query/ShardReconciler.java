@@ -1,5 +1,6 @@
 package com.knowledgepixels.query;
 
+import com.google.common.collect.Lists;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.IRI;
 import org.eclipse.rdf4j.model.Literal;
@@ -64,8 +65,12 @@ import java.util.*;
  * on are swept. Historical gaps can be swept by manually lowering the
  * {@code npa:hasReconciliationCheckpoint} value in the admin repo.
  *
- * <p>Known limitations: nanopubs missing from the driver repo itself are not
- * detectable here (the registry resync path remains the authority for that), and the
+ * <p>Nanopubs missing from {@code full} itself are invisible to a sweep driven by
+ * {@code full}, so a separate pass compares it to {@code meta} and fills the holes; see
+ * {@link #runFullRepoTick()} (issue #192).
+ *
+ * <p>Known limitations: nanopubs missing from both {@code full} and their pubkey repo, or
+ * from both {@code full} and {@code meta}, have to be re-loaded from the registry, and the
  * {@code last30d} repo is not checked (its content expires anyway). The {@code spaces}
  * shard is only expected via the {@link SpacesExtractor#isSpaceRelevant} trigger-type
  * proxy; a trigger-typed nanopub whose extraction turns out empty is logged and
@@ -135,16 +140,26 @@ public class ShardReconciler {
      */
     static volatile long relostShardCount = 0;
 
+    /**
+     * By how many nanopubs {@code full}'s count trails {@code meta}'s without that being
+     * repairable, as of the last look: either the missing nanopubs could not be restored,
+     * or {@code full} holds them all and its count is wrong. Keeps
+     * {@link #runFullRepoTick()} from searching the whole history again on every tick; it
+     * searches again once the gap grows, or after a restart.
+     */
+    static long unrepairableGap = 0;
+
     private ShardReconciler() {
     }
 
     /**
-     * Runs one bounded reconciliation pass: the forward sweep (nanopubs above
-     * the checkpoint) followed by the retro pass (re-verification of the
-     * trailing {@link #RETRO_WINDOW_MS} at or below the checkpoint). Never
+     * Runs one bounded reconciliation pass: the full-repo pass (holes in the
+     * driver repo itself), the forward sweep (nanopubs above the checkpoint) and
+     * the retro pass (re-verification of the trailing
+     * {@link #RETRO_WINDOW_MS} at or below the checkpoint). Never
      * throws: any failure is logged and retried on the next tick (the
-     * checkpoint only advances past verified nanopubs; the retro pass is
-     * stateless). No-op unless the reconciliation feature is enabled and the
+     * checkpoint only advances past verified nanopubs; the other passes
+     * re-derive what to do each time). No-op unless the reconciliation feature is enabled and the
      * service is READY.
      */
     public static void tick() {
@@ -155,6 +170,11 @@ public class ShardReconciler {
             return;
         }
         try {
+            runFullRepoTick();
+        } catch (Exception ex) {
+            logger.warn("Full-repo hole check failed; will retry on next tick: {}", ex.getMessage(), ex);
+        }
+        try {
             runTick();
         } catch (Exception ex) {
             logger.warn("Shard reconciliation tick failed; will retry on next tick: {}", ex.getMessage(), ex);
@@ -163,6 +183,137 @@ public class ShardReconciler {
             runRetroTick();
         } catch (Exception ex) {
             logger.warn("Shard retro-verification tick failed; will retry on next tick: {}", ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * Finds nanopubs that {@code meta} has but {@code full} lacks, and restores them from
+     * their pubkey repo (issue #192). These are commits the backend acknowledged and then
+     * lost, typically when it was restarted with unflushed writes. They can be any age.
+     *
+     * <p>The check itself only reads the two repos' counts: the loader writes
+     * {@code meta} last, so every nanopub counted in {@code meta} was in {@code full}
+     * before, and a lower count in {@code full} proves a loss. Only then are the missing
+     * ones looked up, newest first, stopping once the gap is accounted for.
+     *
+     * <p>Restored nanopubs get new load numbers in {@code full}, so the forward or retro
+     * pass then verifies their other shards. The checksum doesn't depend on the order, so
+     * it matches {@code meta}'s again once all holes are filled.
+     */
+    static void runFullRepoTick() {
+        if (!FeatureFlags.fullRepoEnabled()) {
+            return;
+        }
+        // Read meta first: a load completing in between then only adds to full's count.
+        long metaCount = fetchNanopubCount("meta");
+        long fullCount = fetchNanopubCount("full");
+        long gap = metaCount - fullCount;
+        if (gap <= unrepairableGap) {
+            unrepairableGap = Math.max(0, gap);
+            return;
+        }
+        logger.warn("Repo 'full' counts {} nanopub(s), {} fewer than 'meta'; looking for the missing ones (see issue #192)", fullCount, gap);
+
+        List<IRI> missing = fetchMissingFromFull((int) Math.min(gap, MAX_NPS_PER_TICK));
+        Map<IRI, NanopubShardInfo> shardInfos = missing.isEmpty() ? Map.of() : fetchShardInfos("meta", missing);
+        int repaired = 0;
+        try {
+            for (IRI npId : missing) {
+                if (restoreToFullRepo(npId, shardInfos.get(npId))) {
+                    repaired++;
+                }
+            }
+        } finally {
+            repairedShardCount += repaired;
+        }
+        if (repaired == 0) {
+            unrepairableGap = gap;
+            logger.warn("Could not close the gap of {} nanopub(s) between 'full' and 'meta': {}", gap, missing.isEmpty()
+                    ? "no nanopub is missing, so the count of 'full' is wrong"
+                    : "none of the missing nanopubs could be restored locally; re-load them from the registry");
+        } else {
+            logger.warn("Restored {} of {} nanopub(s) missing from repo 'full'; the backend had lost acknowledged writes", repaired, gap);
+        }
+    }
+
+    /**
+     * Restores one nanopub to {@code full} from its pubkey repo. A store that fails
+     * throws, which ends the tick; a nanopub whose content isn't usable is skipped, so
+     * that it doesn't block the others.
+     */
+    private static boolean restoreToFullRepo(IRI npId, NanopubShardInfo info) {
+        if (info == null) {
+            logger.warn("Cannot restore <{}> to repo 'full': no npa:hasValidSignatureForPublicKeyHash found in repo 'meta'", npId);
+            return false;
+        }
+        String sourceRepo = "pubkey_" + info.pubkeyHash();
+        try {
+            if (!NanopubLoader.loadToFullRepo(reconstructNanopub(sourceRepo, npId))) {
+                return false;
+            }
+        } catch (MalformedNanopubException ex) {
+            logger.warn("Cannot restore <{}> to repo 'full': no usable content in repo '{}': {}", npId, sourceRepo, ex.getMessage());
+            return false;
+        }
+        logger.info("Restored nanopub <{}> to repo 'full' from repo '{}'", npId, sourceRepo);
+        return true;
+    }
+
+    /**
+     * Returns up to {@code limit} nanopubs that are in {@code meta} but not in
+     * {@code full}, newest first. Asks {@code full} in many small queries rather than one
+     * big one, because it can only write its pending changes to disk while nothing is
+     * reading from it (rdf4j#6070).
+     */
+    private static List<IRI> fetchMissingFromFull(int limit) {
+        List<IRI> missing = new ArrayList<>();
+        for (List<IRI> batch : Lists.partition(fetchLoadedNanopubs("meta"), MAX_NPS_PER_TICK)) {
+            Set<IRI> present = fetchPresentNanopubs("full", batch);
+            for (IRI npId : batch) {
+                if (!present.contains(npId)) {
+                    missing.add(npId);
+                    if (missing.size() >= limit) {
+                        return missing;
+                    }
+                }
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * Returns all nanopubs loaded into the given repo, newest first. Sorted here and not
+     * by the query, because RDF4J 6.0.0 fails with "Queue full" when a sort has to spill
+     * to disk, which starts at the repo's {@code iterationCacheSyncThreshold} (10,000 rows).
+     */
+    private static List<IRI> fetchLoadedNanopubs(String repoName) {
+        record LoadedNanopub(IRI npId, long loadNumber) {
+        }
+        List<LoadedNanopub> loaded = new ArrayList<>();
+        try (RepositoryConnection conn = TripleStore.get().getRepoConnection(repoName)) {
+            TupleQuery q = conn.prepareTupleQuery(QueryLanguage.SPARQL,
+                    "SELECT ?np ?ln WHERE { graph <" + NPA.GRAPH + "> { "
+                    + "?np <" + NPA.HAS_LOAD_NUMBER + "> ?ln . } }");
+            try (TupleQueryResult r = q.evaluate()) {
+                while (r.hasNext()) {
+                    BindingSet b = r.next();
+                    if (b.getValue("np") instanceof IRI npId) {
+                        loaded.add(new LoadedNanopub(npId, Long.parseLong(b.getValue("ln").stringValue())));
+                    }
+                }
+            }
+        }
+        loaded.sort(Comparator.comparingLong(LoadedNanopub::loadNumber).reversed());
+        return loaded.stream().map(LoadedNanopub::npId).toList();
+    }
+
+    private static long fetchNanopubCount(String repoName) {
+        try (RepositoryConnection conn = TripleStore.get().getRepoConnection(repoName)) {
+            Value count = Utils.getObjectForPattern(conn, NPA.GRAPH, NPA.THIS_REPO, NPA.HAS_NANOPUB_COUNT);
+            if (count == null) {
+                throw new IllegalStateException("Repo '" + repoName + "' returned no nanopub count");
+            }
+            return Long.parseLong(count.stringValue());
         }
     }
 
@@ -184,7 +335,7 @@ public class ShardReconciler {
         if (window.isEmpty()) {
             return;
         }
-        Map<IRI, NanopubShardInfo> shardInfos = fetchShardInfos(driverRepo, window);
+        Map<IRI, NanopubShardInfo> shardInfos = fetchShardInfos(driverRepo, window.stream().map(WindowEntry::npId).toList());
 
         // Batched membership lookup: one query per distinct shard repo, covering
         // all window nanopubs that expect it.
@@ -282,7 +433,7 @@ public class ShardReconciler {
         if (window.isEmpty()) {
             return;
         }
-        Map<IRI, NanopubShardInfo> shardInfos = fetchShardInfos(driverRepo, window);
+        Map<IRI, NanopubShardInfo> shardInfos = fetchShardInfos(driverRepo, window.stream().map(WindowEntry::npId).toList());
 
         Map<String, List<IRI>> npsByShard = new LinkedHashMap<>();
         for (WindowEntry e : window) {
@@ -492,15 +643,15 @@ public class ShardReconciler {
     }
 
     /**
-     * Fetches pubkey hash and computed types for the window's nanopubs from the
-     * driver repo's admin graph in one query.
+     * Fetches pubkey hash and computed types for the given nanopubs from the given
+     * repo's admin graph in one query.
      */
-    private static Map<IRI, NanopubShardInfo> fetchShardInfos(String driverRepo, List<WindowEntry> window) {
+    private static Map<IRI, NanopubShardInfo> fetchShardInfos(String repoName, List<IRI> npIds) {
         Map<IRI, NanopubShardInfo> result = new HashMap<>();
-        try (RepositoryConnection conn = TripleStore.get().getRepoConnection(driverRepo)) {
+        try (RepositoryConnection conn = TripleStore.get().getRepoConnection(repoName)) {
             TupleQuery q = conn.prepareTupleQuery(QueryLanguage.SPARQL,
                     "SELECT ?np ?ph ?t WHERE { graph <" + NPA.GRAPH + "> { "
-                    + valuesClause(window.stream().map(WindowEntry::npId).toList())
+                    + valuesClause(npIds)
                     + "?np <" + NPA.HAS_VALID_SIGNATURE_FOR_PUBLIC_KEY_HASH + "> ?ph . "
                     + "OPTIONAL { ?np <" + NPX.HAS_NANOPUB_TYPE + "> ?t } "
                     + "} }");
