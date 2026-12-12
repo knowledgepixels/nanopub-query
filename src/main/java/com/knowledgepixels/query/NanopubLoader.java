@@ -545,6 +545,26 @@ public class NanopubLoader {
         loader.executeLoading();
     }
 
+    /**
+     * Loads a nanopub that is already in the other repos into the {@code full} repo
+     * only, on the calling thread. Used by {@link ShardReconciler} to fill holes there.
+     * Goes through the same checks as a regular load, so content that doesn't match its
+     * trusty URI is not written.
+     *
+     * @param np the nanopub to load
+     * @return false if the nanopub was rejected
+     * @throws RuntimeException if the store doesn't accept the write
+     */
+    static boolean loadToFullRepo(Nanopub np) {
+        NanopubLoader loader = new NanopubLoader(np, -1);
+        if (loader.aborted) {
+            logger.warn("Not loading nanopub <{}> to repo 'full': {}", np.getUri(), loader.notes);
+            return false;
+        }
+        loadNanopubToRepo(np.getUri(), loader.allStatements, "full");
+        return true;
+    }
+
     boolean isAborted() {
         return aborted;
     }

@@ -143,7 +143,8 @@ nor 6.1.0 is safe for this workload. Going from 5.x to 6.x requires a wipe and r
 
 This is handled automatically. Every nanopublication is written to several repositories (`full`, `meta`, its
 public-key and type repositories, etc.), and a background sweep checks every few minutes whether recently loaded
-nanopublications are present in all of them, and re-loads them where they are not. To make the sweep re-check older
+nanopublications are present in all of them, and re-loads them where they are not. It also compares the nanopublication
+counts of `full` and `meta`, and restores whatever `full` has lost, regardless of age. To make the sweep re-check older
 nanopublications too, lower its checkpoint with [scripts/set-reconciliation-checkpoint.sh](../scripts/set-reconciliation-checkpoint.sh).
 
 ### A gap of recent nanopublications
