@@ -24,7 +24,8 @@ smaller or shared host:
 
 - RDF4J's heap limit is set as a share of the host's RAM, 50% by default. If other services share the host, lower it
   with `RDF4J_MAX_RAM_PERCENTAGE` in `.env` (we use 25 on a 32 GB host that also runs Nanodash).
-- After an out-of-memory error, RDF4J writes a heap dump to `data/info/`, which can take several GB.
+- After an out-of-memory error, RDF4J restarts without writing a heap dump. How to get one, and how much space it needs:
+  [JVM options for RDF4J](deployment-rationale.md#jvm-options-for-rdf4j).
 - Under heavy query load, RDF4J uses all the CPU it can get. If it shares the host with other services, cap it in
   `docker-compose.override.yml`:
 

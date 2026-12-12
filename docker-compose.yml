@@ -64,7 +64,12 @@ services:
       # Pool sizes for federated SERVICE calls: lowering them makes the federation
       # deadlock MORE likely (rationale: #federation-connection-pool-and-tomcat-threads).
       # OOM handling, heap size and lock diagnostics: #jvm-options-for-rdf4j.
-      - JAVA_OPTS=-XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/info/ -XX:MaxRAMPercentage=${RDF4J_MAX_RAM_PERCENTAGE:-50} -XX:+PrintConcurrentLocks -Dorg.eclipse.rdf4j.client.http.connectionTimeout=10000 -Dorg.eclipse.rdf4j.client.http.connectionRequestTimeout=10000 -Dorg.eclipse.rdf4j.client.http.socketTimeout=10000 -Dorg.eclipse.rdf4j.client.http.maxConnPerRoute=${RDF4J_MAX_CONN_PER_ROUTE:-120} -Dorg.eclipse.rdf4j.client.http.maxConnTotal=${RDF4J_MAX_CONN_TOTAL:-240}
+      # ExplicitGCInvokesConcurrent: rdf4j calls System.gc() when a connection closes
+      # with an unfinished read; without the flag each call stops the whole server.
+      # No heap dump on OOM: it can be as big as the heap (31 GB), fill the disk and
+      # delay the restart by 10 minutes. To get one, switch it on until the next restart:
+      # docker compose exec -u tomcat rdf4j sh -c 'jcmd $(pgrep -x java) VM.set_flag HeapDumpOnOutOfMemoryError true'
+      - JAVA_OPTS=-XX:+ExitOnOutOfMemoryError -XX:HeapDumpPath=/var/info/ -XX:HeapDumpGzipLevel=1 -XX:+ExplicitGCInvokesConcurrent -XX:MaxRAMPercentage=${RDF4J_MAX_RAM_PERCENTAGE:-50} -XX:+PrintConcurrentLocks -Dorg.eclipse.rdf4j.client.http.connectionTimeout=10000 -Dorg.eclipse.rdf4j.client.http.connectionRequestTimeout=10000 -Dorg.eclipse.rdf4j.client.http.socketTimeout=10000 -Dorg.eclipse.rdf4j.client.http.maxConnPerRoute=${RDF4J_MAX_CONN_PER_ROUTE:-120} -Dorg.eclipse.rdf4j.client.http.maxConnTotal=${RDF4J_MAX_CONN_TOTAL:-240}
       # Tomcat worker threads (set by init.sh); must stay >= 2x maxConnPerRoute.
       - RDF4J_TOMCAT_MAX_THREADS=${RDF4J_TOMCAT_MAX_THREADS:-240}
       # For the healthcheck's federation probe; explicitly empty disables it.
