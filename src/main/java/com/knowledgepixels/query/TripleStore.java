@@ -12,6 +12,8 @@ import com.google.common.hash.Hashing;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.ValueFactory;
 import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
+import org.eclipse.rdf4j.query.QueryLanguage;
+import org.eclipse.rdf4j.query.TupleQueryResult;
 import org.eclipse.rdf4j.repository.Repository;
 import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.base.RepositoryConnectionWrapper;
@@ -645,7 +647,6 @@ public class TripleStore {
 
     @GeneratedFlagForDependentElements
     private void initNewRepo(String repoName) {
-        String repoInitId = new Random().nextLong() + "";
         getRepository(repoName).init();
         if (!repoName.equals("empty")) {
             RepositoryConnection conn = getRepoConnection(repoName);
@@ -653,21 +654,72 @@ public class TripleStore {
                 // Append-only writes to a repo nothing else references yet; see
                 // NanopubLoader#repoWriteLocks for why SERIALIZABLE is avoided.
                 conn.begin(IsolationLevels.READ_COMMITTED);
-                conn.add(NPA.THIS_REPO, NPA.HAS_REPO_INIT_ID, vf.createLiteral(repoInitId), NPA.GRAPH);
-                if (tracksNanopubCountAndChecksum(repoName)) {
-                    conn.add(NPA.THIS_REPO, NPA.HAS_NANOPUB_COUNT, vf.createLiteral(0L), NPA.GRAPH);
-                    conn.add(NPA.THIS_REPO, NPA.HAS_NANOPUB_CHECKSUM, vf.createLiteral(NanopubUtils.INIT_CHECKSUM), NPA.GRAPH);
-                }
-                if (repoName.startsWith("pubkey_") || repoName.startsWith("type_")) {
-                    String h = repoName.replaceFirst("^[^_]+_", "");
-                    conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_ITEM, Utils.getObjectForHash(h), NPA.GRAPH);
-                    conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_HASH, vf.createLiteral(h), NPA.GRAPH);
-                    conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_FILTER, vf.createLiteral("_" + repoName), NPA.GRAPH);
-                }
+                addInitialStatements(conn, repoName);
                 conn.commit();
             }
             // Refresh repository names cache
             invalidateRepositoryNamesCache();
+        }
+    }
+
+    /**
+     * Adds the admin triples every new repo starts out with. Must be called within a
+     * transaction, so that a repo has either all of them or none.
+     */
+    private static void addInitialStatements(RepositoryConnection conn, String repoName) {
+        String repoInitId = new Random().nextLong() + "";
+        conn.add(NPA.THIS_REPO, NPA.HAS_REPO_INIT_ID, vf.createLiteral(repoInitId), NPA.GRAPH);
+        if (tracksNanopubCountAndChecksum(repoName)) {
+            conn.add(NPA.THIS_REPO, NPA.HAS_NANOPUB_COUNT, vf.createLiteral(0L), NPA.GRAPH);
+            conn.add(NPA.THIS_REPO, NPA.HAS_NANOPUB_CHECKSUM, vf.createLiteral(NanopubUtils.INIT_CHECKSUM), NPA.GRAPH);
+        }
+        if (isShardRepo(repoName)) {
+            String h = repoName.replaceFirst("^[^_]+_", "");
+            conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_ITEM, Utils.getObjectForHash(h), NPA.GRAPH);
+            conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_HASH, vf.createLiteral(h), NPA.GRAPH);
+            conn.add(NPA.THIS_REPO, NPA.HAS_COVERAGE_FILTER, vf.createLiteral("_" + repoName), NPA.GRAPH);
+        }
+    }
+
+    /**
+     * Completes the creation of a shard repo that exists but was never initialized.
+     * Creating a repo and writing its initial triples are two separate requests, so a
+     * failure in between leaves an empty repo behind. Nothing else would ever fill it:
+     * {@link #createRepo} only initializes repos it has just created, and
+     * {@link NanopubLoader#fetchRepoStatus} refuses a repo without a count/checksum
+     * chain (issue #206).
+     *
+     * <p>Does nothing unless the repo is provably empty. A repo that holds any triple
+     * but has no chain has lost data, and starting its chain from zero would hide that.
+     * Limited to the per-pubkey and per-type shards: they are created all the time, while
+     * an empty {@code full}, {@code meta} or {@code text} is for the operator to look at.
+     *
+     * <p>Must be called within a transaction, which the caller commits.
+     *
+     * @param conn     connection to the repo, with an active transaction
+     * @param repoName repository name
+     */
+    static void initShardRepoIfEmpty(RepositoryConnection conn, String repoName) {
+        if (!isShardRepo(repoName) || !isProvablyEmpty(conn)) {
+            return;
+        }
+        logger.warn("Repo '{}' exists but is completely empty (interrupted creation); writing its initial triples", repoName);
+        addInitialStatements(conn, repoName);
+    }
+
+    private static boolean isShardRepo(String repoName) {
+        return repoName.startsWith("pubkey_") || repoName.startsWith("type_");
+    }
+
+    /**
+     * Whether the store positively reports zero triples. Uses a count, which always
+     * yields a row, so that a store returning no rows instead of failing (issue #142)
+     * doesn't pass as empty. The inner limit keeps it cheap on repos that aren't empty.
+     */
+    private static boolean isProvablyEmpty(RepositoryConnection conn) {
+        try (TupleQueryResult result = conn.prepareTupleQuery(QueryLanguage.SPARQL,
+                "SELECT (COUNT(*) AS ?count) { { SELECT * { ?s ?p ?o } LIMIT 1 } }").evaluate()) {
+            return result.hasNext() && "0".equals(result.next().getValue("count").stringValue());
         }
     }
 

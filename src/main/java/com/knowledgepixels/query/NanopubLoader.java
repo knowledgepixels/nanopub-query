@@ -756,7 +756,7 @@ public class NanopubLoader {
     }
 
     @GeneratedFlagForDependentElements
-    private static void loadNanopubToRepo(IRI npId, List<Statement> statements, String repoName) {
+    static void loadNanopubToRepo(IRI npId, List<Statement> statements, String repoName) {
         boolean success = false;
         int retries = 0;
         while (!success) {
@@ -779,6 +779,11 @@ public class NanopubLoader {
                 String newChecksumForCache = null;
                 try (conn) {
                     conn.begin(IsolationLevels.SNAPSHOT);
+                    if (retries > 0) {
+                        // Only on a retry, so that an empty shard has to look empty in a
+                        // second, independent transaction before its chain is started.
+                        TripleStore.initShardRepoIfEmpty(conn, repoName);
+                    }
                     var repoStatus = fetchRepoStatus(conn, npId, repoName);
                     if (repoStatus.isLoaded) {
                         // INFO, not DEBUG: this skip decides that a shard write is unnecessary
@@ -1058,8 +1063,10 @@ public class NanopubLoader {
                 // Every repo this loader writes is seeded with count=0 + INIT_CHECKSUM in
                 // initNewRepo's creation transaction, so an empty result can only mean a
                 // degraded read (a misbehaving store returning no rows instead of failing,
-                // issue #142) or a store that lost its admin triples. Treating it as "fresh
-                // repo" would commit count=1 over the existing chain — observed on the kpxl
+                // issue #142), a store that lost its admin triples, or a creation that was
+                // interrupted before that transaction (issue #206; the caller's retry handles
+                // it with TripleStore.initShardRepoIfEmpty). Treating it as "fresh repo" here
+                // would commit count=1 over the existing chain — observed on the kpxl
                 // full repo 2026-08-12 (count reset from 86860 to ~0 while all data was
                 // still present). Throw instead: the caller's retry loop absorbs transients,
                 // and a persistent failure surfaces to the operator rather than corrupting

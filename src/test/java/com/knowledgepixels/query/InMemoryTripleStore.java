@@ -70,8 +70,9 @@ final class InMemoryTripleStore implements AutoCloseable {
         // code path that hashes a pubkey or type IRI needs this seam backed too.
         when(store.getAdminRepoConnection())
                 .thenAnswer(inv -> repo(TripleStore.ADMIN_REPO).getConnection());
-        staticMock = mockStatic(TripleStore.class);
-        staticMock.when(TripleStore::get).thenReturn(store);
+        // Only the singleton accessor is replaced; the other static methods run for real.
+        staticMock = mockStatic(TripleStore.class,
+                inv -> inv.getMethod().getName().equals("get") ? store : inv.callRealMethod());
     }
 
     /** The (lazily created) repository behind a repo name. */
