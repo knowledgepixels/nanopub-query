@@ -1,3 +1,14 @@
+## [1.30.3](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.2...nanopub-query-1.30.3) (2026-12-12)
+
+### Bug Fixes
+
+* **loader:** complete interrupted shard-repo creation instead of stalling ([86adfaf](https://github.com/knowledgepixels/nanopub-query/commit/86adfaf982653f675b05d7703e5e9b91fb776d2c)), closes [#206](https://github.com/knowledgepixels/nanopub-query/issues/206)
+* **reconciler:** detect and repair nanopubs missing from the full repo ([66edec1](https://github.com/knowledgepixels/nanopub-query/commit/66edec10f7bebde3e2675af0672cb6be261a3636)), closes [#192](https://github.com/knowledgepixels/nanopub-query/issues/192)
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([7568ea1](https://github.com/knowledgepixels/nanopub-query/commit/7568ea159f819fd5b0ef1063cd675f6596c3c34f))
+
 ## [1.30.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.1...nanopub-query-1.30.2) (2026-12-08)
 
 ### Dependency updates
