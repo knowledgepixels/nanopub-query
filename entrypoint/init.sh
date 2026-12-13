@@ -11,6 +11,18 @@ if ! command -v curl >/dev/null 2>&1; then
     apt-get update && apt-get install -y --no-install-recommends curl
 fi
 
+# Limit how long rdf4j keeps its server logs. Its own logback.xml, written to the
+# data volume on first start, rolls over daily but never deletes: by 2026-12-12 that
+# was 63-68 GB per host. Ours is the same file plus a 30-day limit. A file that
+# already has a limit is left alone. rdf4j re-reads the file every 30 seconds.
+# Comes before the chown below, which makes it readable for tomcat.
+logconf=/var/rdf4j/server/conf/logback.xml
+if ! grep -q '<maxHistory>' "$logconf" 2>/dev/null; then
+    mkdir -p "$(dirname "$logconf")"
+    cp /var/entrypoint/logback.xml "$logconf"
+    echo "init.sh: installed $logconf with a log limit"
+fi
+
 # Align host-volume ownership with the image's tomcat user: the 6.0.0-tomcat
 # image runs tomcat as uid 100 where 5.3.x used 101, so data, logs, and heap
 # dumps written under the old image (or by root) are otherwise unwritable
