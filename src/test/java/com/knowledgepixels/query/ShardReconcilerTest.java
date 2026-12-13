@@ -38,12 +38,34 @@ class ShardReconcilerTest {
         return mockedUtils;
     }
 
+    /**
+     * A store in which the repos of the given types exist. Only a type whose repo is
+     * {@link TypeRepos#isReady ready} is expected to hold a nanopub.
+     */
+    private static InMemoryTripleStore storeWithTypeRepos(IRI... types) {
+        InMemoryTripleStore store = new InMemoryTripleStore();
+        Set<String> names = new java.util.HashSet<>();
+        for (IRI typeIri : types) {
+            names.add("type_" + Utils.createHash(typeIri));
+        }
+        store.setRepositoryNames(names);
+        TypeRepos.resetForTesting();
+        return store;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void forgetTypeRepos() {
+        TypeRepos.resetForTesting();
+    }
+
     @Test
     void expectedShardReposCoversCoreAndTypeRepos() {
         try (MockedStatic<Utils> ignored = mockHashSideEffects()) {
             IRI typeA = vf.createIRI("https://w3id.org/kpxl/gen/terms/ResourceView");
             IRI typeB = vf.createIRI("http://example.org/SomeType");
+            InMemoryTripleStore store = storeWithTypeRepos(typeA, typeB);
             Set<String> repos = ShardReconciler.expectedShardRepos(npId, pubkeyHash, Set.of(typeA, typeB), "full");
+            store.close();
             assertTrue(repos.contains("meta"));
             assertTrue(repos.contains("text"));
             assertTrue(repos.contains("pubkey_" + pubkeyHash));
@@ -62,7 +84,9 @@ class ShardReconcilerTest {
             IRI locallyMinted = vf.createIRI(npId.stringValue() + "/localType");
             IRI nonHttp = vf.createIRI("urn:some:type");
             IRI regular = vf.createIRI("https://example.org/RegularType");
+            InMemoryTripleStore store = storeWithTypeRepos(locallyMinted, nonHttp, regular);
             Set<String> repos = ShardReconciler.expectedShardRepos(npId, pubkeyHash, Set.of(locallyMinted, nonHttp, regular), "full");
+            store.close();
             assertTrue(repos.contains("type_" + Utils.createHash(regular)));
             assertEquals(1, repos.stream().filter(r -> r.startsWith("type_")).count(),
                     "locally-minted and non-http(s) type IRIs must not produce type shards");
@@ -73,7 +97,9 @@ class ShardReconcilerTest {
     void expectedShardReposIncludesSpacesForTriggerTypes() {
         try (MockedStatic<Utils> ignored = mockHashSideEffects()) {
             IRI triggerType = SpacesExtractor.TRIGGER_TYPES.iterator().next();
+            InMemoryTripleStore store = storeWithTypeRepos(triggerType);
             Set<String> repos = ShardReconciler.expectedShardRepos(npId, pubkeyHash, Set.of(triggerType), "full");
+            store.close();
             assertTrue(repos.contains("spaces"));
         }
     }

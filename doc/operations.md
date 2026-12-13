@@ -139,6 +139,20 @@ nor 6.1.0 is safe for this workload. Going from 5.x to 6.x requires a wipe and r
 - **The public fleet**: [monitor.knowledgepixels.com](https://monitor.knowledgepixels.com/) shows the public
   instances side by side.
 
+## New Type Repositories
+
+Every nanopublication type gets its own type repository. To keep a burst of new types from overloading RDF4J, new
+type repositories are created at a bounded rate: up to 30 at once, then one every 30 seconds. A type beyond that waits,
+and so does its repository, while its nanopublications are loaded into all other repositories as usual. When the
+type's turn comes, its repository is created and filled with everything loaded in the meantime. Publishers take turns,
+so one publisher's many new types don't hold up the others. Nothing is refused or lost. There is no limit during the
+initial load.
+
+- The metric `registry_type_repositories_waiting` shows how many types are waiting; the log line
+  `New type <...>: its repo ... is created later` marks each one.
+- `NANOPUB_QUERY_TYPE_REPO_BURST` (default 30) and `NANOPUB_QUERY_TYPE_REPO_INTERVAL_SECONDS` (default 30, 0 for no
+  limit) change the rate. Set them for the `query` service in `docker-compose.override.yml`.
+
 ## Repairing
 
 ### Nanopublications missing from single repositories

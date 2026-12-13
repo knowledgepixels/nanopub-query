@@ -514,8 +514,9 @@ public class ShardReconciler {
      * Derives the set of shard repos the loader is expected to have populated for
      * a nanopub, from its admin metadata: {@code meta}, {@code full}/{@code text}
      * (feature-flagged), the signer's pubkey repo, one type repo per eligible
-     * computed type (shard eligibility per {@link NanopubLoader#isShardedType}:
-     * locally-minted IRIs and non-http(s) IRIs are skipped), and {@code spaces}
+     * computed type (shard eligibility per {@link NanopubLoader#isShardableType}:
+     * locally-minted IRIs and non-http(s) IRIs are skipped; so are types whose
+     * repo is not {@link TypeRepos#isReady ready}), and {@code spaces}
      * for trigger-typed nanopubs. The driver repo itself is excluded — membership
      * there is what put the nanopub in the window. {@code last30d} is not checked
      * (expiring content).
@@ -531,7 +532,9 @@ public class ShardReconciler {
         }
         repos.add("pubkey_" + pubkeyHash);
         for (IRI typeIri : types) {
-            if (!NanopubLoader.isShardedType(typeIri, npId)) {
+            // A type repo that is waiting to be created or still being filled isn't expected
+            // to hold the nanopub yet; TypeRepos sees to that itself.
+            if (!NanopubLoader.isShardableType(typeIri, npId) || !TypeRepos.isReady(typeIri)) {
                 continue;
             }
             repos.add("type_" + Utils.createHash(typeIri));
@@ -673,10 +676,20 @@ public class ShardReconciler {
     }
 
     /**
+     * Fetches the pubkey hash of each of the given nanopubs from the given repo's
+     * admin graph.
+     */
+    static Map<IRI, String> fetchPubkeyHashes(String repoName, List<IRI> npIds) {
+        Map<IRI, String> result = new HashMap<>();
+        fetchShardInfos(repoName, npIds).forEach((npId, info) -> result.put(npId, info.pubkeyHash()));
+        return result;
+    }
+
+    /**
      * Returns which of the given nanopubs carry an {@code npa:hasLoadNumber} stamp
      * in the given repo's admin graph.
      */
-    private static Set<IRI> fetchPresentNanopubs(String repoName, List<IRI> npIds) {
+    static Set<IRI> fetchPresentNanopubs(String repoName, List<IRI> npIds) {
         Set<IRI> present = new HashSet<>();
         try (RepositoryConnection conn = TripleStore.get().getRepoConnection(repoName)) {
             TupleQuery q = conn.prepareTupleQuery(QueryLanguage.SPARQL,

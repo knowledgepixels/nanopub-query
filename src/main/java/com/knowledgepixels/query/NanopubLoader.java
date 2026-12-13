@@ -46,7 +46,19 @@ import java.util.function.Consumer;
 public class NanopubLoader {
 
     private static HttpClient httpClient;
-    private static final ThreadPoolExecutor loadingPool = (ThreadPoolExecutor) Executors.newFixedThreadPool(4);
+    private static ExecutorService loadingPool = Executors.newFixedThreadPool(4);
+
+    /**
+     * Replaces the pool that runs the per-repo writes of a load. Tests pass a same-thread
+     * executor, because their in-memory store is only visible to the test thread.
+     *
+     * @return the pool that was in place before
+     */
+    static ExecutorService setLoadingPoolForTesting(ExecutorService pool) {
+        ExecutorService previous = loadingPool;
+        loadingPool = pool;
+        return previous;
+    }
 
     /**
      * One write lock per repo, held for the whole read-modify-write of that repo's
@@ -573,8 +585,18 @@ public class NanopubLoader {
         return notes;
     }
 
-    @GeneratedFlagForDependentElements
     private void executeLoading() {
+        // Lets TypeRepos switch a waiting type repo on at a moment when no load is in flight.
+        TypeRepos.loadLock().lock();
+        try {
+            executeLoadingLocked();
+        } finally {
+            TypeRepos.loadLock().unlock();
+        }
+    }
+
+    @GeneratedFlagForDependentElements
+    private void executeLoadingLocked() {
         var runningTasks = new ArrayList<Future<?>>();
         Consumer<Runnable> runTask = t -> runningTasks.add(loadingPool.submit(t));
 
@@ -602,8 +624,10 @@ public class NanopubLoader {
 
             runTask.accept(() -> loadNanopubToRepo(np.getUri(), allStatements, "pubkey_" + Utils.createHash(el.getPublicKeyString())));
             //		loadNanopubToRepo(np.getUri(), textStatements, "text-pubkey_" + Utils.createHash(el.getPublicKeyString()));
+            String pubkeyHash = Utils.createHash(el.getPublicKeyString());
             for (IRI typeIri : NanopubUtils.getTypes(np)) {
-                if (!isShardedType(typeIri, np.getUri())) {
+                // A new type may have to wait for its repo; the wait is counted against this publisher.
+                if (!isShardableType(typeIri, np.getUri()) || !TypeRepos.isActive(typeIri, pubkeyHash)) {
                     continue;
                 }
                 runTask.accept(() -> loadNanopubToRepo(np.getUri(), allStatements, "type_" + Utils.createHash(typeIri)));
@@ -752,27 +776,41 @@ public class NanopubLoader {
     }
 
     /**
-     * Whether a nanopub type gets its own {@code type_} shard for the given
+     * Whether a nanopub type can have its own {@code type_} shard for the given
      * nanopub: locally minted types (IRIs in the nanopub's own namespace) and
      * non-http(s) types are not sharded on.
-     *
-     * <p>Single definition of the rule, because it is applied from four places
-     * that have to agree: the per-type fan-out in {@link #executeLoading}, both
-     * directions of the retractor propagation ({@link #loadInvalidateStatements}
-     * and {@link #loadInvalidatorIntoTypeRepos}), and
-     * {@link ShardReconciler#expectedShardRepos}. Where they disagreed, a
-     * retractor could be written into a type repo the regular loader would never
-     * create, or be assumed already present in one it had in fact skipped.
      *
      * @param typeIri the nanopub type
      * @param npId    the nanopub carrying that type
      * @return true if the type maps to a shard repo for that nanopub
      */
-    static boolean isShardedType(IRI typeIri, IRI npId) {
+    static boolean isShardableType(IRI typeIri, IRI npId) {
         if (typeIri.stringValue().startsWith(npId.stringValue())) {
             return false;
         }
         return typeIri.stringValue().matches("https?://.*");
+    }
+
+    /**
+     * Whether the loader writes the given nanopub to the type's {@code type_} shard:
+     * the type is {@link #isShardableType shardable} and its repo isn't waiting to be
+     * created (see {@link TypeRepos}).
+     *
+     * <p>Single definition of the rule, because it is applied from several places
+     * that have to agree: the per-type fan-out in {@link #executeLoading} and both
+     * directions of the retractor propagation ({@link #loadInvalidateStatements}
+     * and {@link #loadInvalidatorIntoTypeRepos}). Where they disagreed, a
+     * retractor could be written into a type repo the regular loader would never
+     * create, or be assumed already present in one it had in fact skipped.
+     * {@link ShardReconciler#expectedShardRepos} applies the same rule, minus the
+     * repos that are still being filled.
+     *
+     * @param typeIri the nanopub type
+     * @param npId    the nanopub carrying that type
+     * @return true if the nanopub is written to the type's shard repo
+     */
+    static boolean isShardedType(IRI typeIri, IRI npId) {
+        return isShardableType(typeIri, npId) && TypeRepos.isActive(typeIri, null);
     }
 
     @GeneratedFlagForDependentElements
