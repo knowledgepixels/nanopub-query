@@ -51,6 +51,10 @@ public final class MetricsCollector {
         Gauge.builder("registry.load.counter", loadCounter, AtomicInteger::get).register(meterRegistry);
         Gauge.builder("registry.type.repositories.counter", typeRepositoriesCounter, AtomicInteger::get).register(meterRegistry);
         Gauge.builder("registry.pubkey.repositories.counter", pubkeyRepositoriesCounter, AtomicInteger::get).register(meterRegistry);
+        // Issue #275: reads in-memory state only, no SPARQL on the scrape path.
+        Gauge.builder("registry.type.repositories.waiting", () -> (double) TypeRepos.waitingCount())
+                .description("New nanopub types whose type repo is still to be created or filled")
+                .register(meterRegistry);
         Gauge.builder("registry.full.repositories.counter", fullRepositoriesCounter, AtomicInteger::get).register(meterRegistry);
 
         // Circuit-breaker observability: expose both the raw counter and a boolean

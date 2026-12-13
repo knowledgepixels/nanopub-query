@@ -780,6 +780,21 @@ public class MainVerticle extends AbstractVerticle {
                     5, 5, TimeUnit.MINUTES
             );
 
+            // Creates and fills the type repos of new types that had to wait (issue #275).
+            // Own thread: a build re-loads nanopubs and can take a while.
+            ScheduledExecutorService typeRepoExecutor = Executors.newSingleThreadScheduledExecutor();
+            schedulers.add(typeRepoExecutor);
+            typeRepoExecutor.scheduleWithFixedDelay(
+                    () -> {
+                        try {
+                            TypeRepos.tick();
+                        } catch (Exception ex) {
+                            logger.warn("Type repo tick failed", ex);
+                        }
+                    },
+                    10, 10, TimeUnit.SECONDS
+            );
+
             // Periodic authority-resolver tick: detects trust-state flips and
             // advances the current space-state graph by an incremental cycle on
             // each load-number delta. Same cadence as the nanopub-loading poll.

@@ -120,11 +120,11 @@ class NanopubLoaderInvalidatorPubkeyHashTest {
      */
     @Test
     void shardEligibilityExcludesLocallyMintedAndNonHttpTypes() {
-        assertTrue(NanopubLoader.isShardedType(VF.createIRI("http://example.org/SomeType"), TARGET));
-        assertTrue(NanopubLoader.isShardedType(VF.createIRI("https://example.org/SomeType"), TARGET));
-        assertFalse(NanopubLoader.isShardedType(VF.createIRI(TARGET + "#SomeType"), TARGET),
+        assertTrue(NanopubLoader.isShardableType(VF.createIRI("http://example.org/SomeType"), TARGET));
+        assertTrue(NanopubLoader.isShardableType(VF.createIRI("https://example.org/SomeType"), TARGET));
+        assertFalse(NanopubLoader.isShardableType(VF.createIRI(TARGET + "#SomeType"), TARGET),
                 "a type minted in the nanopub's own namespace gets no shard");
-        assertFalse(NanopubLoader.isShardedType(VF.createIRI("urn:example:SomeType"), TARGET),
+        assertFalse(NanopubLoader.isShardableType(VF.createIRI("urn:example:SomeType"), TARGET),
                 "non-http(s) types get no shard");
     }
 }

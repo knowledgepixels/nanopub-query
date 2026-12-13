@@ -55,6 +55,7 @@ final class InMemoryTripleStore implements AutoCloseable {
 
     private final Map<String, Repository> repos = new LinkedHashMap<>();
     private final MockedStatic<TripleStore> staticMock;
+    private volatile java.util.Set<String> repositoryNames = null;
 
     /** ASK and UPDATE texts prepared on connections handed to production code, in order. */
     private final List<String> prepared = Collections.synchronizedList(new ArrayList<>());
@@ -70,9 +71,20 @@ final class InMemoryTripleStore implements AutoCloseable {
         // code path that hashes a pubkey or type IRI needs this seam backed too.
         when(store.getAdminRepoConnection())
                 .thenAnswer(inv -> repo(TripleStore.ADMIN_REPO).getConnection());
+        // What TypeRepos takes for the type repos that existed at startup.
+        when(store.getRepositoryNames())
+                .thenAnswer(inv -> repositoryNames != null ? repositoryNames : new java.util.HashSet<>(repos.keySet()));
         // Only the singleton accessor is replaced; the other static methods run for real.
         staticMock = mockStatic(TripleStore.class,
                 inv -> inv.getMethod().getName().equals("get") ? store : inv.callRealMethod());
+    }
+
+    /**
+     * Fixes what {@link TripleStore#getRepositoryNames()} reports. Without this it reports
+     * the repos opened so far, which includes those a test has only seeded or looked into.
+     */
+    void setRepositoryNames(java.util.Set<String> names) {
+        repositoryNames = names;
     }
 
     /** The (lazily created) repository behind a repo name. */
