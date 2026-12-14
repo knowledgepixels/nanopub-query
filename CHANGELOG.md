@@ -1,3 +1,20 @@
+## [1.31.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.3...nanopub-query-1.31.0) (2026-12-14)
+
+### Features
+
+* **loader:** create new type repos at a bounded rate ([32b0ff3](https://github.com/knowledgepixels/nanopub-query/commit/32b0ff39b2e3503c8f7f0f6693b7362901db1bec))
+
+### Bug Fixes
+
+* **compose:** run rdf4j's explicit GCs concurrently, no heap dump on OOM ([3716d91](https://github.com/knowledgepixels/nanopub-query/commit/3716d91259c6f8d19a3fba77039af0f241c7b39e))
+* **rdf4j:** keep 30 days of server logs ([54093f6](https://github.com/knowledgepixels/nanopub-query/commit/54093f611cc59411118e1c4998dff2c25b8556c6))
+* **spaces:** let only root admins or the admin itself revoke an admin role ([8fd1273](https://github.com/knowledgepixels/nanopub-query/commit/8fd12734590a997f26eb83d1adcbc4b08664ba53))
+* **spaces:** require an admin revocation to name the space's own IRI ([0a2ae83](https://github.com/knowledgepixels/nanopub-query/commit/0a2ae83bff70c032f3beacce3d70d7e663173d3d))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([01090f8](https://github.com/knowledgepixels/nanopub-query/commit/01090f8485df425cee83d75a5c8ca67601202bb5))
+
 ## [1.30.3](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.2...nanopub-query-1.30.3) (2026-12-12)
 
 ### Bug Fixes
