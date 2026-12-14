@@ -1011,7 +1011,11 @@ public final class AuthorityResolver {
     private static final String EPOCH_DT =
             "\"1970-01-01T00:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>";
 
-    /** Inner {@code GRAPH} block matching a revoker who is a validated admin of {@code ?spaceRef}. */
+    /**
+     * Inner {@code GRAPH} block matching a revoker who is a validated admin of
+     * {@code ?spaceRef}. Used for revocations of the <em>non-admin</em> tiers only; admin
+     * revocations use {@link #revokerRootAdminGraphBlock}.
+     */
     private static String revokerAdminGraphBlock(IRI graph) {
         return String.format("""
                 GRAPH <%1$s> {
@@ -1021,6 +1025,42 @@ public final class AuthorityResolver {
                          npa:inverseProperty gen:hasAdmin ;
                          npa:forAgent ?revAgent .
                 }""", graph);
+    }
+
+    /**
+     * Inner blocks matching a revoker who is a <em>root</em> admin of {@code ?spaceRef}: the
+     * revoking key resolves, via the mirrored {@code npa:AccountState} row, to an agent the
+     * ref's root definition names with {@code npa:hasRootAdmin}. Reads the constitutional
+     * seed in the extraction graph, never the materialized admin rows, so this authority
+     * does not depend on the admin set that the revocation changes.
+     */
+    private static String revokerRootAdminGraphBlock(IRI graph) {
+        return String.format("""
+                GRAPH <%1$s> {
+                  ?revAcct a npa:AccountState ; npa:pubkey ?revPkh ; npa:agent ?revAgent .
+                }
+                GRAPH <%2$s> {
+                  ?revRootDef a npa:SpaceDefinition ;
+                              npa:forSpaceRef  ?spaceRef ;
+                              npa:hasRootAdmin ?revAgent .
+                }""", graph, SpacesVocab.SPACES_GRAPH);
+    }
+
+    /**
+     * Authorization arms for a revocation targeting the <em>admin</em> tier: a root admin of
+     * {@code ?spaceRef}, or the assignee itself (self-leave). The single arm builder used by
+     * BOTH the admin inline suppression filter and the admin displacement DELETE, so the two
+     * paths can never authorize different revokers.
+     *
+     * <p>A non-root admin cannot revoke another admin. Both arms are decided by data the
+     * admin closure does not produce (the root definition, the trust state), which keeps the
+     * admin tier a monotone fixed point: with peer revocation, two admins revoking each
+     * other had two consistent outcomes, and an admin revoking its own granter had none, so
+     * the result depended on evaluation order.
+     */
+    private static String adminRevocationAuthorityArms(IRI graph) {
+        return "{ " + revokerRootAdminGraphBlock(graph) + " }\nUNION\n{ "
+                + revokerSelfGraphBlock(graph) + " }";
     }
 
     /** Inner {@code GRAPH} block matching a revoker who holds {@code tier} in {@code ?spaceRef}. */
@@ -1106,8 +1146,9 @@ public final class AuthorityResolver {
      * Inline suppression filter for {@code adminTierUpdate}: rejects an admin instantiation
      * ({@code ?ri}, created {@code ?candCreated}) whose {@code (ref, agent)} key has a newer
      * authorized admin {@code npa:RoleRevocation} ({@code revokedRole = gen:AdminRole}) —
-     * authorized by an admin of the ref (admins revoke admins) or by the agent itself
-     * (self-leave). <b>Root admins are exempt</b> (issue #129/#110): a nested
+     * authorized by a <em>root</em> admin of the ref or by the agent itself (self-leave);
+     * see {@link #adminRevocationAuthorityArms}. A non-root admin cannot revoke another
+     * admin. <b>Root admins are exempt</b> (issue #129/#110): a nested
      * {@code FILTER NOT EXISTS} on {@code npa:hasRootAdmin} makes any revocation against a
      * root admin structurally inert, overriding self-leave. {@code gen:AdminRole} resolves
      * via the {@code gen:} prefix the admin-tier template declares.
@@ -1136,8 +1177,7 @@ public final class AuthorityResolver {
                           || (?revCreated = ?candCreated && STR(?rev) > STR(?ri)))
                   { %3$s }
                 }""", graph, SpacesVocab.SPACES_GRAPH,
-                "{ " + revokerAdminGraphBlock(graph) + " }\nUNION\n{ "
-                        + revokerSelfGraphBlock(graph) + " }",
+                adminRevocationAuthorityArms(graph),
                 EPOCH_DT);
     }
 
@@ -3231,8 +3271,9 @@ public final class AuthorityResolver {
     /**
      * WHERE clause matching a materialized <em>admin</em> {@code gen:RoleInstantiation} row
      * whose {@code (forSpaceRef, forAgent)} key is shadowed by a newer authorized admin
-     * {@code npa:RoleRevocation} ({@code revokedRole = gen:AdminRole}), authorized by an
-     * admin of the ref or by the agent itself. <b>Root admins are exempt</b> (constitutional,
+     * {@code npa:RoleRevocation} ({@code revokedRole = gen:AdminRole}), authorized by a
+     * root admin of the ref or by the agent itself ({@link #adminRevocationAuthorityArms}).
+     * <b>Root admins are exempt</b> (constitutional,
      * issue #129/#110): the nested {@code FILTER NOT EXISTS} on {@code npa:hasRootAdmin}
      * makes the revocation inert. The revocation nanopub's load number must be in
      * {@code (lastProcessed, ∞)}.
@@ -3277,8 +3318,7 @@ public final class AuthorityResolver {
                           || (?revCreated = ?candCreated && STR(?rev) > STR(?sri)))
                   { %6$s }
                 """, graph, SpacesVocab.SPACES_GRAPH, NPA.GRAPH, lastProcessed, EPOCH_DT,
-                "{ " + revokerAdminGraphBlock(graph) + " }\nUNION\n{ "
-                        + revokerSelfGraphBlock(graph) + " }");
+                adminRevocationAuthorityArms(graph));
     }
 
     /**

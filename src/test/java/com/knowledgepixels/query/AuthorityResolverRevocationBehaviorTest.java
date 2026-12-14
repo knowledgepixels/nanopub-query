@@ -161,23 +161,107 @@ class AuthorityResolverRevocationBehaviorTest {
 
     // ---------------- admin revocation + root-admin exemption ----------------
 
+    // Only a root admin, or the admin itself, can revoke an admin role. The seeded admin RIs
+    // are given a viaNanopub + extraction-side dct:created so the delete's candidate-timestamp
+    // join resolves.
+
     @Test
-    void adminRevocation_removesPlainAdmin_butExemptsRootAdmin() {
-        // Carol (a plain admin) revokes both Alice (plain admin) and Dave (root admin). The
-        // seeded admin RIs are given a viaNanopub + extraction-side dct:created so the delete's
-        // candidate-timestamp join resolves. Alice's row is removed; Dave's is exempt (root).
+    void adminRevocation_byRootAdmin_removesPlainAdmin() {
+        attachAdminSource(ex("adm_a"), "anp_a", OLD);   // Alice's seeded admin RI
+        adminRevocation("revA", ALICE, PKH_D, NEW);     // Dave (root) revokes Alice
+        executeUpdate(AuthorityResolver.adminRevocationDelete(STATE, -1));
+
+        assertFalse(adminInRef(ALICE), "a plain admin is removed by a root admin's revocation");
+        assertTrue(adminInRef(DAVE), "the root admin is untouched");
+    }
+
+    @Test
+    void adminRevocation_byPeerAdmin_isInert_andRootAdminIsExempt() {
+        // Carol (a plain admin) revokes both Alice (plain admin) and Dave (root admin).
+        // Neither takes effect: a non-root admin cannot revoke another admin, and a root
+        // admin cannot be revoked by anyone.
         IRI carol = ex("carol");
         Literal pkhC = vf.createLiteral("pkhC");
         account("acctC", carol, pkhC);
         admin("adm_c", R1, S, carol);
-        attachAdminSource(ex("adm_a"), "anp_a", OLD);   // Alice's seeded admin RI
-        attachAdminSource(ex("adm_d"), "anp_d", OLD);   // Dave's seeded admin RI
+        attachAdminSource(ex("adm_a"), "anp_a", OLD);
+        attachAdminSource(ex("adm_d"), "anp_d", OLD);
         adminRevocation("revA", ALICE, pkhC, NEW);      // Carol revokes Alice
         adminRevocation("revD", DAVE, pkhC, NEW);       // Carol revokes Dave (root)
         executeUpdate(AuthorityResolver.adminRevocationDelete(STATE, -1));
 
-        assertFalse(adminInRef(ALICE), "a plain admin is removed by a peer admin's revocation");
+        assertTrue(adminInRef(ALICE), "a peer admin's revocation of a plain admin is inert");
         assertTrue(adminInRef(DAVE), "a root admin is constitutional — revocation is inert");
+    }
+
+    @Test
+    void adminRevocation_mutualBetweenPlainAdmins_leavesBothInPlace() {
+        // Alice and Carol revoke each other. Under peer revocation this had two consistent
+        // outcomes (either one stays), so the result depended on evaluation order. With
+        // root-or-self authority both revocations are inert and the outcome is unique.
+        IRI carol = ex("carol");
+        Literal pkhC = vf.createLiteral("pkhC");
+        account("acctC", carol, pkhC);
+        admin("adm_c", R1, S, carol);
+        attachAdminSource(ex("adm_a"), "anp_a", OLD);
+        attachAdminSource(ex("adm_c"), "anp_c", OLD);
+        adminRevocation("revA", ALICE, pkhC, NEW);      // Carol revokes Alice
+        adminRevocation("revC", carol, PKH_A, NEW);     // Alice revokes Carol
+        executeUpdate(AuthorityResolver.adminRevocationDelete(STATE, -1));
+
+        assertTrue(adminInRef(ALICE), "Alice stays");
+        assertTrue(adminInRef(carol), "Carol stays");
+    }
+
+    @Test
+    void adminRevocation_selfLeave_removesPlainAdmin_butNotRootAdmin() {
+        attachAdminSource(ex("adm_a"), "anp_a", OLD);
+        attachAdminSource(ex("adm_d"), "anp_d", OLD);
+        adminRevocation("revA", ALICE, PKH_A, NEW);     // Alice leaves
+        adminRevocation("revD", DAVE, PKH_D, NEW);      // Dave (root) tries to leave
+        executeUpdate(AuthorityResolver.adminRevocationDelete(STATE, -1));
+
+        assertFalse(adminInRef(ALICE), "a plain admin may leave");
+        assertTrue(adminInRef(DAVE), "a root admin cannot leave (decision D2)");
+    }
+
+    @Test
+    void adminTier_fromScratch_appliesRootAdminRevocationWithoutMaterializedRevoker() {
+        // Full-build shape: no admin row is materialized yet. Dave (root) granted Alice the
+        // admin role and later revoked it. Because root-admin authority is read from the root
+        // definition, not from materialized admin rows, the revocation already suppresses
+        // Alice in the pass that would otherwise admit her.
+        c.remove(ex("adm_a"), null, null, STATE);
+        c.remove(ex("adm_d"), null, null, STATE);
+        c.add(ex("def_R1"), SpacesVocab.VIA_NANOPUB, ex("np_def"), SPACES);   // ref is alive
+        extAdminGrant("grantD", DAVE, PKH_D, OLD);      // Dave affirms himself
+        extAdminGrant("grantA", ALICE, PKH_D, OLD);     // Dave grants Alice
+        adminRevocation("revA", ALICE, PKH_D, NEW);     // Dave revokes Alice
+        runToFixpoint(AuthorityResolver.adminTierUpdate(STATE, -1));
+
+        assertTrue(adminInRef(DAVE), "the root admin materializes");
+        assertFalse(adminInRef(ALICE), "the revoked grant is never admitted");
+    }
+
+    @Test
+    void adminTier_fromScratch_peerRevocationDoesNotSuppress() {
+        // Same shape, but the revocation of Alice comes from Carol, a plain admin whom Dave
+        // also granted. It is inert, so all three are admitted whatever the order.
+        IRI carol = ex("carol");
+        Literal pkhC = vf.createLiteral("pkhC");
+        account("acctC", carol, pkhC);
+        c.remove(ex("adm_a"), null, null, STATE);
+        c.remove(ex("adm_d"), null, null, STATE);
+        c.add(ex("def_R1"), SpacesVocab.VIA_NANOPUB, ex("np_def"), SPACES);
+        extAdminGrant("grantD", DAVE, PKH_D, OLD);
+        extAdminGrant("grantA", ALICE, PKH_D, OLD);
+        extAdminGrant("grantC", carol, PKH_D, OLD);
+        adminRevocation("revA", ALICE, pkhC, NEW);      // Carol revokes Alice
+        runToFixpoint(AuthorityResolver.adminTierUpdate(STATE, -1));
+
+        assertTrue(adminInRef(DAVE), "root admin");
+        assertTrue(adminInRef(carol), "Carol is admitted");
+        assertTrue(adminInRef(ALICE), "Alice is admitted: a peer admin's revocation is inert");
     }
 
     // ---------------- read-path canary (published consumer queries) ----------------
@@ -330,6 +414,20 @@ class AuthorityResolverRevocationBehaviorTest {
         IRI src = ex(npName + "_src");
         c.add(src, SpacesVocab.VIA_NANOPUB, np, SPACES);
         c.add(src, DCTERMS.CREATED, vf.createLiteral(created), SPACES);
+        loadNum(np);
+    }
+
+    /** An extraction-side admin grant ({@code gen:hasAdmin} instantiation) for space S. */
+    private void extAdminGrant(String name, IRI agent, Literal pkh, Date created) {
+        IRI ri = ex(name);
+        IRI np = ex(name + "_np");
+        c.add(ri, RDF.TYPE, GEN.ROLE_INSTANTIATION, SPACES);
+        c.add(ri, SpacesVocab.FOR_SPACE, S, SPACES);
+        c.add(ri, SpacesVocab.INVERSE_PROPERTY, GEN.HAS_ADMIN, SPACES);
+        c.add(ri, SpacesVocab.FOR_AGENT, agent, SPACES);
+        c.add(ri, SpacesVocab.PUBKEY_HASH, pkh, SPACES);
+        c.add(ri, SpacesVocab.VIA_NANOPUB, np, SPACES);
+        c.add(ri, DCTERMS.CREATED, vf.createLiteral(created), SPACES);
         loadNum(np);
     }
 
