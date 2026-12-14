@@ -118,7 +118,8 @@ tier, never from the positive arm's `publisherConstraint`** — otherwise the sp
 
 **Aliases.** The negative's named space is matched against any IRI denoting the ref — its canonical
 `npa:spaceIri` or a validated `npa:sameAsSpace` alias (issue #113) — so an alias-named revocation/detachment is not a
-silent no-op. Revocation does not propagate to sub-spaces (per-ref keying isolates this).
+silent no-op. **Exception: an admin-target revocation must name the ref's own `npa:spaceIri`** (decision D8, §6); an
+alias-named one is inert. Revocation does not propagate to sub-spaces (per-ref keying isolates this).
 
 **Detachment cascade.** A winning `gen:detachedRole` deletes the `(ref, role)` `gen:RoleAssignment` rows (direct +
 preset-derived) and sets `needsFullRebuild`; the instantiations anchored on the removed attachment are dropped on the
@@ -151,6 +152,7 @@ admin who wants out must migrate the ref. No re-stamp, no re-ingest, zero consum
 | D3 | Missing `dct:created` (not currently mandatory; `addProvenance` emits it only when present) | **Treat missing as epoch** (sorts oldest). `COALESCE(?c, epoch)` on both sides; a positive without a timestamp always loses, a negative without one is inert. |
 | D6 | Un-revoke via `npx:invalidates`? | **No.** The negative is *not* wrapped in `invalidationFilter`; the only un-revoke path is a newer authorized re-assignment. |
 | D7 | Who may revoke a (non-root) admin? | **Root admins of the ref, or the admin itself.** Not peer admins (the original #129 rule). With peer revocation, whether a revocation counts depends on the admin set it changes: two admins revoking each other have two consistent outcomes, and an admin revoking its own granter has none, so the materialized result was fixed only by evaluation order. Root-admin and self authority are both decided by data the admin closure does not produce (root definition, trust state), which keeps the admin tier a monotone fixed point with a unique result. It also fixes a full-build gap: the peer arm required the revoker's *materialized* admin row, which does not exist yet in the pass that admits the revoker's own grantees, so a from-scratch build admitted a revoked admin. |
+| D8 | May an admin revocation name the space by an alias? | **No — only by the ref's own Space IRI.** The alias edges are admitted *after* the admin tier and depend on its result (authority gate + anti-hijack read the admin set). An alias-named admin revocation was therefore missed by a from-scratch build (alias not yet known when the admin tier runs) but applied by the incremental displacement DELETE (alias already in the state), so the same records gave two different admin sets, and a full rebuild brought a revoked admin back. Non-admin revocations and detachments keep accepting aliases: their tiers run after the alias pass. |
 | D5 | `detachedRole` vs preset re-attach | **Non-sticky** plain latest-wins; a newer `PresetAssignment` re-attaches. Sticky opt-out is a v2 follow-up. |
 
 ## 7. Backwards compatibility
@@ -198,6 +200,8 @@ Fully back-compat, given the unused negative-assignment vocabulary:
 
 ## 9. Nanodash follow-ups (tracked separately)
 
+- **Admin revocations must name the space by its own IRI, not an alias** (D8), and are only effective when signed by
+  a root admin or the assignee (D7). Templates / actions offering "revoke admin" should follow both.
 - Publishing templates for `gen:RevokedRoleInstantiation` (incl. the **`gen:hasRole gen:AdminRole`** admin
   convention) and `gen:detachedRole`. Both **must stamp `dct:created`** (the latest-wins key).
 - Canary the role-reading published query nanopubs (`get-space-members` / role listings, the admins listing, the
@@ -217,6 +221,8 @@ Fully back-compat, given the unused negative-assignment vocabulary:
   displacement; admin revocation by a root admin, peer-admin revocation inert, mutual peer revocation leaves both in
   place, admin self-leave (root admin exempt), and the admin tier run from scratch applying a root admin's
   revocation before any admin row is materialized (D7).
+- `AuthorityResolverAliasAdminRevocationTest` — an admin revocation gives the same admin set from scratch and
+  incrementally: effective when it names the ref's own IRI, inert when it names an alias (D8).
 
 ## References
 

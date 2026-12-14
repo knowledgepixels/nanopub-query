@@ -149,6 +149,9 @@ class AuthorityResolverRevocationTest {
                         .matcher(sparql).find(),
                 "root admins are exempt — a revocation against a hasRootAdmin agent is inert");
         assertTrue(ROOT_ADMIN_REVOKER_ARM.matcher(sparql).find(), "root admins revoke admins");
+        assertFalse(Pattern.compile("\\?revSpace\\s+npa:sameAsSpace").matcher(sparql).find(),
+                "an admin revocation must name the ref's own IRI: aliases are derived after the "
+                        + "admin tier and cannot decide it");
         assertFalse(ADMIN_REVOKER_ARM.matcher(sparql).find(),
                 "a non-root admin does not revoke another admin: authority to revoke an admin "
                         + "must not depend on the admin set being revoked");
@@ -168,6 +171,8 @@ class AuthorityResolverRevocationTest {
         assertTrue(sparql.contains("?lnRev > 9"), "delta filter on the revocation's load number");
         assertTrue(sparql.contains("npa:inverseProperty gen:hasAdmin"), "matches admin rows");
         assertTrue(ROOT_ADMIN_REVOKER_ARM.matcher(sparql).find(), "root-admin authority arm");
+        assertFalse(Pattern.compile("\\?revSpace\\s+npa:sameAsSpace").matcher(sparql).find(),
+                "no alias arm in the admin delete either (same key as the inline filter)");
         assertTrue(SELF_REVOKER_ARM.matcher(sparql).find(), "self-leave arm");
         assertFalse(ADMIN_REVOKER_ARM.matcher(sparql).find(),
                 "no peer-admin arm: same authority as the inline suppression filter");
