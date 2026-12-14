@@ -55,10 +55,10 @@ public class GEN {
     /** Predicate attaching a role IRI to a space. */
     public static final IRI HAS_ROLE = VocabUtils.createIRI(NAMESPACE, "hasRole");
 
-    /** Predicate binding a role to the "regular" direction property (space &rarr; agent). */
+    /** Predicate binding a role to the "regular" direction property (agent &rarr; space). */
     public static final IRI HAS_REGULAR_PROPERTY = VocabUtils.createIRI(NAMESPACE, "hasRegularProperty");
 
-    /** Predicate binding a role to the "inverse" direction property (agent &rarr; space). */
+    /** Predicate binding a role to the "inverse" direction property (space &rarr; agent). */
     public static final IRI HAS_INVERSE_PROPERTY = VocabUtils.createIRI(NAMESPACE, "hasInverseProperty");
 
     /**

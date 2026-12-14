@@ -124,10 +124,10 @@ public final class SpacesVocab {
     /** Links an extraction entry to the assigned/admin'd agent (multi-valued for root admin lists). */
     public static final IRI FOR_AGENT = vf.createIRI(NPA.NAMESPACE, "forAgent");
 
-    /** The "regular" direction predicate used in the source assertion (space &rarr; agent). */
+    /** The "regular" direction predicate used in the source assertion (agent &rarr; space). */
     public static final IRI REGULAR_PROPERTY = vf.createIRI(NPA.NAMESPACE, "regularProperty");
 
-    /** The "inverse" direction predicate used in the source assertion (agent &rarr; space). */
+    /** The "inverse" direction predicate used in the source assertion (space &rarr; agent). */
     public static final IRI INVERSE_PROPERTY = vf.createIRI(NPA.NAMESPACE, "inverseProperty");
 
     /**
