@@ -170,6 +170,64 @@ class AuthorityResolverRevocationBehaviorTest {
         assertTrue(memberInRef(ex("mallory")), "a member's observer grant is validated");
     }
 
+    // ---------------- one grant, several matching roles ----------------
+
+    private static final IRI ROLE_M = ex("roleM");   // maintainer tier, predicate PRED
+    private static final IRI ROLE_O = ex("roleO");   // observer tier, same predicate PRED
+
+    private void attachAndDeclare(String n, IRI role, IRI tier) {
+        extAttachment("att_" + n, S, role, PKH_A, ex("np_att_" + n), OLD);
+        runToFixpoint(AuthorityResolver.attachmentValidationUpdate(STATE, -1));
+        roleDecl("rd_" + n, role, tier, GEN.HAS_INVERSE_PROPERTY, PRED, ex("np_rd_" + n));
+    }
+
+    private void runAdminPub(IRI tier) {
+        runToFixpoint(AuthorityResolver.nonAdminTierUpdate(STATE, -1, tier, AuthorityResolver.PUBLISHER_IS_ADMIN));
+    }
+
+    private boolean holds(IRI agent, IRI role, IRI tier) {
+        return ask("?ri a gen:RoleInstantiation ; npa:forSpaceRef <" + R1 + "> ; npa:forAgent <" + agent + "> ;"
+                + " gen:hasRole <" + role + "> ; npa:hasRoleType <" + tier + "> .");
+    }
+
+    @Test
+    void oneGrant_twoRolesSharingAPredicate_fromScratch_yieldsBoth() {
+        // Both roles are attached before the tiers run (full-build order: maintainer, observer).
+        attachAndDeclare("m", ROLE_M, GEN.MAINTAINER_ROLE);
+        attachAndDeclare("o", ROLE_O, GEN.OBSERVER_ROLE);
+        extInstantiation("ri_x", S, ex("mallory"), PRED, PKH_A, ex("np_x"), OLD);
+        runAdminPub(GEN.MAINTAINER_ROLE);
+        runAdminPub(GEN.OBSERVER_ROLE);
+        assertTrue(holds(ex("mallory"), ROLE_M, GEN.MAINTAINER_ROLE), "maintainer role");
+        assertTrue(holds(ex("mallory"), ROLE_O, GEN.OBSERVER_ROLE), "observer role");
+    }
+
+    @Test
+    void oneGrant_twoRolesSharingAPredicate_observerAttachedFirst_yieldsBoth() {
+        // Incremental order: the observer role is attached and materialized first; the
+        // maintainer role is attached later. The result must equal the from-scratch one.
+        attachAndDeclare("o", ROLE_O, GEN.OBSERVER_ROLE);
+        extInstantiation("ri_x", S, ex("mallory"), PRED, PKH_A, ex("np_x"), OLD);
+        runAdminPub(GEN.OBSERVER_ROLE);
+        attachAndDeclare("m", ROLE_M, GEN.MAINTAINER_ROLE);
+        runAdminPub(GEN.MAINTAINER_ROLE);
+        assertTrue(holds(ex("mallory"), ROLE_O, GEN.OBSERVER_ROLE), "observer role");
+        assertTrue(holds(ex("mallory"), ROLE_M, GEN.MAINTAINER_ROLE),
+                "the maintainer role is not hidden by the earlier observer row");
+    }
+
+    @Test
+    void roleGrantedInTheSameNanopubAsAnAdminGrant_isRecognized() {
+        // One nanopub makes Mallory an admin and gives her ROLE_X. The admin row (same ref,
+        // agent and nanopub) must not hide the member role.
+        attachRoleX(GEN.MEMBER_ROLE);
+        admin("adm_mal", R1, S, ex("mallory"));
+        c.add(ex("adm_mal"), SpacesVocab.VIA_NANOPUB, ex("np_both"), STATE);
+        extInstantiation("ri_m", S, ex("mallory"), PRED, PKH_A, ex("np_both"), OLD);
+        runMemberTier();
+        assertTrue(holds(ex("mallory"), ROLE_X, GEN.MEMBER_ROLE), "member role alongside the admin row");
+    }
+
     // ---------------- gen:hasAdmin is reserved for the admin tier ----------------
 
     @Test
