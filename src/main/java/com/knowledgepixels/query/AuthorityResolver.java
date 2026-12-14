@@ -1152,6 +1152,12 @@ public final class AuthorityResolver {
      * {@code FILTER NOT EXISTS} on {@code npa:hasRootAdmin} makes any revocation against a
      * root admin structurally inert, overriding self-leave. {@code gen:AdminRole} resolves
      * via the {@code gen:} prefix the admin-tier template declares.
+     *
+     * <p>The revocation must name the ref's own Space IRI ({@code npa:spaceIri}); an
+     * {@code owl:sameAs} alias is not accepted here, unlike in the non-admin tiers. The alias
+     * edges are admitted <em>after</em> the admin tier and depend on its result, so letting
+     * them decide an admin revocation made the outcome depend on whether the state was built
+     * from scratch (alias unknown, revocation missed) or incrementally (alias known, applied).
      */
     private static String adminRevocationSuppressionFilter(IRI graph) {
         return String.format("""
@@ -1161,9 +1167,9 @@ public final class AuthorityResolver {
                              npa:forSpaceRef  ?spaceRef ;
                              npa:hasRootAdmin ?agent .
                   } }
-                  { GRAPH <%2$s> { ?spaceRef npa:spaceIri ?revSpace . } }
-                  UNION
-                  { GRAPH <%1$s> { ?revSpace npa:sameAsSpace ?spaceRef . } }
+                  # The revocation must name the ref's own Space IRI. Aliases are derived
+                  # after the admin tier, so they cannot decide an admin revocation.
+                  GRAPH <%2$s> { ?spaceRef npa:spaceIri ?revSpace . }
                   GRAPH <%2$s> {
                     ?rev a npa:RoleRevocation ;
                          npa:forSpace    ?revSpace ;
@@ -3276,7 +3282,8 @@ public final class AuthorityResolver {
      * <b>Root admins are exempt</b> (constitutional,
      * issue #129/#110): the nested {@code FILTER NOT EXISTS} on {@code npa:hasRootAdmin}
      * makes the revocation inert. The revocation nanopub's load number must be in
-     * {@code (lastProcessed, ∞)}.
+     * {@code (lastProcessed, ∞)}. As in {@link #adminRevocationSuppressionFilter}, the
+     * revocation must name the ref's own Space IRI, not an alias.
      */
     static String adminRevocationCheckWhere(IRI graph, long lastProcessed) {
         return String.format("""
@@ -3297,9 +3304,9 @@ public final class AuthorityResolver {
                            <http://purl.org/dc/terms/created> ?candCreatedRaw .
                   } }
                   BIND(COALESCE(?candCreatedRaw, %5$s) AS ?candCreated)
-                  { GRAPH <%2$s> { ?spaceRef npa:spaceIri ?revSpace . } }
-                  UNION
-                  { GRAPH <%1$s> { ?revSpace npa:sameAsSpace ?spaceRef . } }
+                  # The revocation must name the ref's own Space IRI. Aliases are derived
+                  # after the admin tier, so they cannot decide an admin revocation.
+                  GRAPH <%2$s> { ?spaceRef npa:spaceIri ?revSpace . }
                   GRAPH <%2$s> {
                     ?rev a npa:RoleRevocation ;
                          npa:forSpace    ?revSpace ;
