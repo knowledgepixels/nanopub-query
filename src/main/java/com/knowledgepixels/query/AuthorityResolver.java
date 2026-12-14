@@ -2156,11 +2156,20 @@ public final class AuthorityResolver {
                   # 7a. Revocation latest-wins (issue #129): suppress if a newer authorized
                   #     gen:RevokedRoleInstantiation shadows this (space, agent, role) key.
                   %10$s
-                  # 8. Dedup last — keyed on (ref, agent, nanopub).
+                  # 8. Dedup last — keyed on (ref, agent, nanopub, role). The role is part of
+                  #    the key so that one grant validates for every attached role it matches,
+                  #    whatever the order the tiers and attachments are processed in. Without
+                  #    it, the first tier to see the grant took it and all later matches were
+                  #    dropped: two roles sharing a predicate gave a maintainer when built
+                  #    from scratch but only an observer when the observer role was attached
+                  #    first, and a role granted in the same nanopub as an admin grant was
+                  #    hidden by the admin row. Admin rows carry no gen:hasRole, so they never
+                  #    match here; gen:hasAdmin itself is excluded in step 3a.
                   FILTER NOT EXISTS { GRAPH <%3$s> {
                     ?existing a gen:RoleInstantiation ;
                               npa:forSpaceRef ?spaceRef ;
                               npa:forAgent ?agent ;
+                              gen:hasRole ?role ;
                               npa:viaNanopub ?np .
                   } }
                 }
