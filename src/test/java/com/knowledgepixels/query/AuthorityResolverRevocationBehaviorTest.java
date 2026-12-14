@@ -132,6 +132,64 @@ class AuthorityResolverRevocationBehaviorTest {
         assertFalse(memberInRef(ex("mallory")), "an agent may always leave its own role");
     }
 
+    // ---------------- downward grants by non-admin tiers ----------------
+
+    @Test
+    void memberGrant_byMaintainer_isRecognized() {
+        // A maintainer of R1 (not admin) grants the member role: the member(maint-pub) pass.
+        attachRoleX(GEN.MEMBER_ROLE);
+        account("acctMaint", ex("mona"), vf.createLiteral("pkhM"));
+        tierRI("mri", R1, ex("mona"), GEN.MAINTAINER_ROLE);
+        extInstantiation("ri_m", S, ex("mallory"), PRED, vf.createLiteral("pkhM"), ex("np_m"), OLD);
+        runToFixpoint(AuthorityResolver.nonAdminTierUpdate(STATE, -1, GEN.MEMBER_ROLE,
+                AuthorityResolver.publisherIsTieredRole(GEN.MAINTAINER_ROLE)));
+        assertTrue(memberInRef(ex("mallory")), "a maintainer's member grant is validated");
+    }
+
+    @Test
+    void memberGrant_byObserver_isNotRecognized() {
+        // Same grant, but the signer only holds an observer-tier role in R1.
+        attachRoleX(GEN.MEMBER_ROLE);
+        account("acctObs", ex("olaf"), vf.createLiteral("pkhO"));
+        tierRI("ori", R1, ex("olaf"), GEN.OBSERVER_ROLE);
+        extInstantiation("ri_m", S, ex("mallory"), PRED, vf.createLiteral("pkhO"), ex("np_m"), OLD);
+        runToFixpoint(AuthorityResolver.nonAdminTierUpdate(STATE, -1, GEN.MEMBER_ROLE,
+                AuthorityResolver.publisherIsTieredRole(GEN.MAINTAINER_ROLE)));
+        assertFalse(memberInRef(ex("mallory")),
+                "the signer's tier is read from its own row, not from a shared predicate");
+    }
+
+    @Test
+    void observerGrant_byMember_isRecognized() {
+        attachRoleX(GEN.OBSERVER_ROLE);
+        account("acctMem", ex("mia"), vf.createLiteral("pkhMe"));
+        tierRI("meri", R1, ex("mia"), GEN.MEMBER_ROLE);
+        extInstantiation("ri_o", S, ex("mallory"), PRED, vf.createLiteral("pkhMe"), ex("np_o"), OLD);
+        runToFixpoint(AuthorityResolver.nonAdminTierUpdate(STATE, -1, GEN.OBSERVER_ROLE,
+                AuthorityResolver.publisherIsTieredRole(GEN.MEMBER_ROLE)));
+        assertTrue(memberInRef(ex("mallory")), "a member's observer grant is validated");
+    }
+
+    // ---------------- gen:hasAdmin is reserved for the admin tier ----------------
+
+    @Test
+    void customRoleWithAdminPredicate_doesNotMaterialize() {
+        // An admin attaches an observer-tier role whose declared predicate is gen:hasAdmin.
+        // Mallory then self-attests it. Without the guard the observer(self) pass would write
+        // a row with npa:inverseProperty gen:hasAdmin, which every admin lookup reads as an
+        // admin row.
+        extAttachment("att1", S, ROLE_X, PKH_A, ex("np_att"), OLD);
+        runToFixpoint(AuthorityResolver.attachmentValidationUpdate(STATE, -1));
+        roleDecl("rd1", ROLE_X, GEN.OBSERVER_ROLE, GEN.HAS_INVERSE_PROPERTY, GEN.HAS_ADMIN, ex("np_rd"));
+        account("acctMal", ex("mallory"), vf.createLiteral("pkhMal"));
+        extInstantiation("ri_x", S, ex("mallory"), GEN.HAS_ADMIN, vf.createLiteral("pkhMal"), ex("np_x"), OLD);
+        runToFixpoint(AuthorityResolver.nonAdminTierUpdate(STATE, -1, GEN.OBSERVER_ROLE,
+                AuthorityResolver.PUBLISHER_IS_SELF));
+        assertFalse(adminInRef(ex("mallory")), "no admin-shaped row from a non-admin tier");
+        assertFalse(ask("?ri a gen:RoleInstantiation ; npa:forAgent <" + ex("mallory") + "> ."),
+                "the role is not materialized at all");
+    }
+
     // ---------------- non-admin instantiation revocation: displacement delete ----------------
 
     @Test
@@ -368,6 +426,13 @@ class AuthorityResolverRevocationBehaviorTest {
         runToFixpoint(AuthorityResolver.attachmentValidationUpdate(STATE, -1));
         roleDecl("rd1", ROLE_X, GEN.MEMBER_ROLE, GEN.HAS_INVERSE_PROPERTY, PRED, ex("np_rd"));
         extInstantiation("ri_m", S, agent, PRED, PKH_A, ex("np_m"), d);
+    }
+
+    /** Admin Alice attaches ROLE_X to S and declares it at {@code tier} with predicate PRED. */
+    private void attachRoleX(IRI tier) {
+        extAttachment("att1", S, ROLE_X, PKH_A, ex("np_att"), OLD);
+        runToFixpoint(AuthorityResolver.attachmentValidationUpdate(STATE, -1));
+        roleDecl("rd1", ROLE_X, tier, GEN.HAS_INVERSE_PROPERTY, PRED, ex("np_rd"));
     }
 
     private void seedObserverGrant(IRI agent, Date d) {
