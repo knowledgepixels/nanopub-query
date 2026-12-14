@@ -1,3 +1,14 @@
+## [1.31.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.0...nanopub-query-1.31.1) (2026-12-14)
+
+### Bug Fixes
+
+* **spaces:** key the role-grant dedup on the role ([39268ad](https://github.com/knowledgepixels/nanopub-query/commit/39268adc91232b8c95263861663d2b89ee501640))
+* **spaces:** validate grants signed by maintainers and members ([9a9e5d7](https://github.com/knowledgepixels/nanopub-query/commit/9a9e5d77e3ae72383afc2b50a08a26c8af382e11))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([89c4a27](https://github.com/knowledgepixels/nanopub-query/commit/89c4a27ead2b793fe6fb569c5e4fc950a16475bd))
+
 ## [1.31.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.30.3...nanopub-query-1.31.0) (2026-12-14)
 
 ### Features
