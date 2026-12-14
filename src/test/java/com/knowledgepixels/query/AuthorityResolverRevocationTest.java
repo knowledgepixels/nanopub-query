@@ -33,6 +33,9 @@ class AuthorityResolverRevocationTest {
 
     private static final Pattern ADMIN_REVOKER_ARM = Pattern.compile(
             "npa:inverseProperty\\s+gen:hasAdmin\\s*;\\s*npa:forAgent\\s+\\?revAgent");
+    /** Root-admin revoker arm: the revoking agent is named by the ref's root definition. */
+    private static final Pattern ROOT_ADMIN_REVOKER_ARM = Pattern.compile(
+            "npa:forSpaceRef\\s+\\?spaceRef\\s*;\\s*npa:hasRootAdmin\\s+\\?revAgent");
     private static final Pattern SELF_REVOKER_ARM = Pattern.compile(
             "npa:pubkey\\s+\\?revPkh\\s*;\\s*npa:agent\\s+\\?agent");
 
@@ -145,7 +148,10 @@ class AuthorityResolverRevocationTest {
         assertTrue(Pattern.compile("FILTER NOT EXISTS \\{[\\s\\S]*?npa:hasRootAdmin\\s+\\?agent")
                         .matcher(sparql).find(),
                 "root admins are exempt — a revocation against a hasRootAdmin agent is inert");
-        assertTrue(ADMIN_REVOKER_ARM.matcher(sparql).find(), "admins revoke admins");
+        assertTrue(ROOT_ADMIN_REVOKER_ARM.matcher(sparql).find(), "root admins revoke admins");
+        assertFalse(ADMIN_REVOKER_ARM.matcher(sparql).find(),
+                "a non-root admin does not revoke another admin: authority to revoke an admin "
+                        + "must not depend on the admin set being revoked");
         assertTrue(SELF_REVOKER_ARM.matcher(sparql).find(), "non-root admins may self-leave");
         // Admin revocation does NOT enable a maintainer/member to revoke an admin.
         assertFalse(revokerTierArm(MAINT).matcher(sparql).find(),
@@ -160,8 +166,11 @@ class AuthorityResolverRevocationTest {
                 "keyed on gen:AdminRole");
         assertTrue(sparql.contains("npa:hasRootAdmin ?agent"), "root admins exempt in the delete too");
         assertTrue(sparql.contains("?lnRev > 9"), "delta filter on the revocation's load number");
-        assertTrue(sparql.contains("npa:inverseProperty gen:hasAdmin"),
-                "matches admin rows (and the admin-authority arm)");
+        assertTrue(sparql.contains("npa:inverseProperty gen:hasAdmin"), "matches admin rows");
+        assertTrue(ROOT_ADMIN_REVOKER_ARM.matcher(sparql).find(), "root-admin authority arm");
+        assertTrue(SELF_REVOKER_ARM.matcher(sparql).find(), "self-leave arm");
+        assertFalse(ADMIN_REVOKER_ARM.matcher(sparql).find(),
+                "no peer-admin arm: same authority as the inline suppression filter");
     }
 
     // ---------------- detachment ----------------

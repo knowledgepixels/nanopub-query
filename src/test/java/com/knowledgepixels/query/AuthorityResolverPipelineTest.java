@@ -1041,15 +1041,16 @@ class AuthorityResolverPipelineTest {
 
     @Test
     void applyInvalidations_deletesARevokedAdminRowAndRaisesTheRebuildFlag() {
-        // Issue #129: an admin RI whose grant is superseded by a newer admin-authored
-        // npa:RoleRevocation must be removed, and — because admin RIs feed every
-        // downstream tier — must schedule a full rebuild.
+        // Issue #129: an admin RI whose grant is superseded by a newer npa:RoleRevocation
+        // authored by a root admin of the ref must be removed, and — because admin RIs feed
+        // every downstream tier — must schedule a full rebuild.
         try (InMemoryTripleStore store = new InMemoryTripleStore()) {
             IRI g = SpacesVocab.forSpaceState(HASH, 1L);
             String ref = "http://example.org/ref1";
 
             // Materialized state: the target admin RI, plus the revoker's own admin RI
-            // and the AccountState linking the revoking pubkey to its agent.
+            // and the AccountState linking the revoking pubkey to its agent. The revoker is
+            // a root admin of the ref (def1 below): only root admins revoke other admins.
             store.update(SPACES, """
                     INSERT DATA { GRAPH <%s> {
                       <http://example.org/ri-target> a <%sRoleInstantiation> ;
@@ -1074,6 +1075,9 @@ class AuthorityResolverPipelineTest {
                       <http://example.org/grantSrc> <%sviaNanopub> <http://example.org/npGrant> ;
                           <http://purl.org/dc/terms/created> "2025-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
                       <%s> <%sspaceIri> <https://example.org/space1> .
+                      <http://example.org/def1> a <%4$sSpaceDefinition> ;
+                          <%4$sforSpaceRef> <%3$s> ;
+                          <%4$shasRootAdmin> <https://example.org/revoker> .
                       <http://example.org/rev1> a <%sRoleRevocation> ;
                           <%sforSpace> <https://example.org/space1> ;
                           <%srevokedRole> <%sAdminRole> ;
@@ -1129,6 +1133,9 @@ class AuthorityResolverPipelineTest {
             store.update(SPACES, """
                     INSERT DATA { GRAPH <%s> {
                       <%s> <%sspaceIri> <https://example.org/space1> .
+                      <http://example.org/def1> a <%3$sSpaceDefinition> ;
+                          <%3$sforSpaceRef> <%2$s> ;
+                          <%3$shasRootAdmin> <https://example.org/revoker> .
                       <http://example.org/rev1> a <%sRoleRevocation> ;
                           <%sforSpace> <https://example.org/space1> ;
                           <%srevokedRole> <%sAdminRole> ;

@@ -64,7 +64,7 @@ nanopub).
 | Target role | May set the latest (winning) assertion |
 |---|---|
 | **root admin** | **nobody at runtime** — constitutional (§5) |
-| admin | admins |
+| admin | **root admins**, **+ self** (decision D7, §6) |
 | maintainer | admins |
 | member | admins, maintainers |
 | observer | admins, maintainers, members, **+ self** |
@@ -72,10 +72,13 @@ nanopub).
 - **Self may always *revoke* its own role (leave) at any tier** (`signer == forAgent`), *except* root admins
   (decision D2, §6). Self may only *assign* at observer (self-attest) — unchanged.
 - Equivalently for the non-admin tiers: **a revoker must hold a tier strictly higher than the target**
-  (admin > maintainer > member > observer), or be the assignee. Admin is the exception (admins revoke admin peers).
+  (admin > maintainer > member > observer), or be the assignee. The admin tier follows the same shape with the root
+  admins as the tier above: **an admin is revoked only by a root admin of the ref, or leaves by itself**. A non-root
+  admin cannot revoke another admin (decision D7, §6).
 - Forgeability is handled exactly as in #302: the candidate set is filtered to authorized publishers *before*
   `MAX(dct:created)`, so a postdated nanopub from an unauthorized key cannot win. Among co-equal admins it is
-  "latest *claimed* time wins" — a shared-clock-trust assumption, fine within a mutually-trusting admin set.
+  "latest *claimed* time wins" — a shared-clock-trust assumption, fine within a mutually-trusting admin set. For
+  admin targets the co-equal set is the root admins only.
 - Authorization is evaluated against the **current** materialized tier sets each cycle (self-healing), matching the
   preset precedent — it is not frozen at authoring time (decision D-default).
 
@@ -98,7 +101,13 @@ The latest-wins comparison is `COALESCE(?negCreated, epoch) > COALESCE(?candCrea
 | `attachmentValidationUpdate` (direct) | `roleDetachmentSuppressionFilter("attCreated","ra")` | `roleDetachmentDelete` | **Yes** — cascade |
 | `presetAttachmentValidationUpdate` (preset-derived) | `roleDetachmentSuppressionFilter("created","pa")` | (same `roleDetachmentDelete`) | **Yes** — cascade |
 
-**Authority arms.** The matrix is encoded **once** in `revocationAuthorityArmsGeneric()` — a UNION of admin / tiered /
+**Admin authority arms.** Admin-target revocations use their own single builder, `adminRevocationAuthorityArms()`:
+a UNION of a *root-admin* arm (`revokerRootAdminGraphBlock`: the revoking key resolves via the mirrored
+`AccountState` to an agent the ref's root definition names with `npa:hasRootAdmin`) and the self arm. It is consumed
+by both `adminRevocationSuppressionFilter` and `adminRevocationCheckWhere`. The root-admin arm reads the seed in
+`npa:spacesGraph`, **not** the materialized admin rows, so it holds from the first admin-tier pass of a full build.
+
+**Non-admin authority arms.** The matrix is encoded **once** in `revocationAuthorityArmsGeneric()` — a UNION of admin / tiered /
 self arms keyed on a bound `?tier` (the target role's tier), each higher-tier arm guarded by a `FILTER` on `?tier`.
 Both paths consume it: the displacement DELETE binds `?tier` from the row's `npa:hasRoleType`; the inline suppression
 filter binds `?tier` to its compile-time `tierClass` (`BIND(<tierClass> AS ?tier)`). One source of truth ⇒ suppression
@@ -141,6 +150,7 @@ admin who wants out must migrate the ref. No re-stamp, no re-ingest, zero consum
 | D2 | Can a root admin self-leave? | **No.** The `hasRootAdmin` exemption overrides self-leave; root admins are permanent for the ref's lifetime. |
 | D3 | Missing `dct:created` (not currently mandatory; `addProvenance` emits it only when present) | **Treat missing as epoch** (sorts oldest). `COALESCE(?c, epoch)` on both sides; a positive without a timestamp always loses, a negative without one is inert. |
 | D6 | Un-revoke via `npx:invalidates`? | **No.** The negative is *not* wrapped in `invalidationFilter`; the only un-revoke path is a newer authorized re-assignment. |
+| D7 | Who may revoke a (non-root) admin? | **Root admins of the ref, or the admin itself.** Not peer admins (the original #129 rule). With peer revocation, whether a revocation counts depends on the admin set it changes: two admins revoking each other have two consistent outcomes, and an admin revoking its own granter has none, so the materialized result was fixed only by evaluation order. Root-admin and self authority are both decided by data the admin closure does not produce (root definition, trust state), which keeps the admin tier a monotone fixed point with a unique result. It also fixes a full-build gap: the peer arm required the revoker's *materialized* admin row, which does not exist yet in the pass that admits the revoker's own grantees, so a from-scratch build admitted a revoked admin. |
 | D5 | `detachedRole` vs preset re-attach | **Non-sticky** plain latest-wins; a newer `PresetAssignment` re-attaches. Sticky opt-out is a v2 follow-up. |
 
 ## 7. Backwards compatibility
@@ -162,8 +172,10 @@ Fully back-compat, given the unused negative-assignment vocabulary:
 1. **Fail-open resurrection on revoker departure (model-level; shared with #302).** Authorization is evaluated
    against the *current* materialized role set each cycle. For a *negative* assertion this fails **open**: if the
    revoker later loses the tier that authorized the revocation, the suppression lifts and the revoked grant
-   re-materializes on the next rebuild. Concretely: admin B grants X, admin A revokes X, A then leaves → X's grant
-   (still authorized by B) reappears, undoing A's revocation. The same property exists in #302 preset deactivation
+   re-materializes on the next rebuild. Concretely: admin B grants X a member role, admin A revokes it, A then
+   leaves → X's grant (still authorized by B) reappears, undoing A's revocation. This applies to the non-admin
+   tiers and to detachments; **admin-target revocations are not affected** since D7, because a root admin cannot
+   lose its status and a self-revocation is authorized by the trust state alone. The same property exists in #302 preset deactivation
    (a deactivating admin who leaves reactivates the preset). The threat model treats admin↔admin churn as low-risk
    (mutually-trusting admin set). **Accepted as intended behaviour** (issue author, 2026-06-26): such resurrections
    are fine — no change. Documented here so the property is explicit; revisiting would need sticky-once-applied
@@ -202,7 +214,9 @@ Fully back-compat, given the unused negative-assignment vocabulary:
   covering direct + preset-derived).
 - `AuthorityResolverRevocationBehaviorTest` — in-memory runtime behaviour: inline suppression, re-assignment-wins,
   unauthorized-revoker ignored, maintainer-revokes-member, observer self-leave, displacement delete, detachment
-  displacement, admin revocation with root-admin exemption.
+  displacement; admin revocation by a root admin, peer-admin revocation inert, mutual peer revocation leaves both in
+  place, admin self-leave (root admin exempt), and the admin tier run from scratch applying a root admin's
+  revocation before any admin row is materialized (D7).
 
 ## References
 
