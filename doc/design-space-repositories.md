@@ -118,7 +118,7 @@ For every `gen:Space` nanopub carrying one or more `gen:hasAdmin` triples in its
 ```turtle
   npari:<artifactCode> a gen:RoleInstantiation ;
                        npa:forSpace        <spaceIRI> ;
-                       npa:regularProperty gen:hasAdmin ;
+                       npa:inverseProperty gen:hasAdmin ;
                        npa:forAgent        <adminAgent1>, <adminAgent2> ;
                        npa:viaNanopub      <thisNP> ;
                        npx:signedBy        <publishingAgent> ;
@@ -434,7 +434,7 @@ Triggered by (a) a trust-state flip (the trust repo's `npa:hasCurrentTrustState`
 1. Capture `M = currentLoadCounter` and `T = currentTrustStateHash`. The new graph's IRI is `npass:<T>_<M>`.
 2. Mirror the trust-approved rows (see [Mirror step](#mirror-step)) from `npat:<T>` into the fresh `npass:<T>_<M>` graph.
 3. Run the per-tier UPDATE loops from scratch on `npass:<T>_<M>`:
-   - **Admin**: seed from `npadef:<…> npa:hasRootAdmin` (root-definition trust seeds); fixed-point INSERT every `gen:RoleInstantiation` with `npa:regularProperty gen:hasAdmin` whose `npa:pubkeyHash` resolves (via the mirrored rows) to an agent already in the admin set for that space.
+   - **Admin**: seed from `npadef:<…> npa:hasRootAdmin` (root-definition trust seeds); fixed-point INSERT every `gen:RoleInstantiation` with `npa:inverseProperty gen:hasAdmin` whose `npa:pubkeyHash` resolves (via the mirrored rows) to an agent already in the admin set for that space.
    - **`gen:hasRole` validation**: INSERT every `gen:RoleAssignment` whose publisher is in the admin set of the target space. These validated attachments define which role predicates are active per space.
    - **Maintainer**: INSERT every `gen:RoleInstantiation` whose predicate is the `gen:hasRegularProperty` (or `gen:hasInverseProperty`) of an `npa:RoleDeclaration` with `npa:hasRoleType gen:MaintainerRole` attached to the target space, and whose publisher is in the admin set (or existing maintainer set). Fixed-point.
    - **Member / Observer**: same pattern, tiered publisher constraints. Observer additionally accepts **self-evidence**: the instantiation's `(npa:pubkeyHash, npa:forAgent)` pair matches an `npa:AccountState` in the mirrored rows — meaning the publisher truly is the assignee under the current trust state.
@@ -473,7 +473,7 @@ Triggered by a space-relevant nanopub load or invalidation (which bumps `current
      GRAPH npa:spacesGraph {
        ?ri a gen:RoleInstantiation ;
            npa:forSpace        ?space ;
-           npa:regularProperty gen:hasAdmin ;
+           npa:inverseProperty gen:hasAdmin ;
            npa:forAgent        ?agent ;
            npa:pubkeyHash      ?pkh ;
            npa:viaNanopub      ?np .
@@ -508,7 +508,7 @@ Triggered by a space-relevant nanopub load or invalidation (which bumps `current
        UNION
        { ?prev a gen:RoleInstantiation ;
                npa:forSpace ?space ;
-               npa:regularProperty gen:hasAdmin ;
+               npa:inverseProperty gen:hasAdmin ;
                npa:forAgent ?publisher . }                        # closed-over
      }
      FILTER NOT EXISTS { GRAPH npass:<ts> {
