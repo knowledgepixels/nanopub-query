@@ -977,24 +977,27 @@ public final class AuthorityResolver {
      * of the given tier's role (maintainer or member) in the target space.
      * Owns its own AccountState resolution so ?publisher is bound through the
      * targeted (pkh → agent) lookup rather than enumerated.
+     *
+     * <p>The publisher's tier is read from the {@code npa:hasRoleType} stamp on its
+     * materialized row, exactly as {@link #revokerTierGraphBlock} does. This constraint is
+     * spliced inside the state-graph block, so it must not join {@code npa:RoleDeclaration}
+     * rows: those live only in the extraction graph. The earlier form did, re-deriving the
+     * tier from the row's role predicate, and therefore matched nothing — no grant signed
+     * by a maintainer or a member was ever validated. Pinning on the stamp also keeps the
+     * tiers layered: a row of a lower tier that merely shares a predicate with some
+     * maintainer-tier declaration does not qualify its holder as a maintainer.
      */
-    private static String publisherIsTieredRole(IRI tierClass) {
-        // Re-keyed on the assignment's ref (alias → canonical already resolved by the
-        // attachment tier). Relies on materialized non-admin RIs carrying their role
-        // property (npa:regularProperty / npa:inverseProperty) — supplied by the
-        // enrichment in nonAdminTierUpdate; without it this constraint matched nothing.
+    static String publisherIsTieredRole(IRI tierClass) {
+        // Keyed on the assignment's ref (alias → canonical already resolved by the
+        // attachment tier).
         return """
                 ?acct a npa:AccountState ;
                       npa:pubkey ?pkh ;
                       npa:agent  ?publisher .
                 ?tierRI a gen:RoleInstantiation ;
                         npa:forSpaceRef ?spaceRef ;
-                        npa:forAgent ?publisher .
-                ?rdT a npa:RoleDeclaration ;
-                     npa:hasRoleType <%1$s> .
-                { ?tierRI npa:regularProperty ?predT . ?rdT gen:hasRegularProperty ?predT . }
-                UNION
-                { ?tierRI npa:inverseProperty ?predT . ?rdT gen:hasInverseProperty ?predT . }
+                        npa:forAgent ?publisher ;
+                        npa:hasRoleType <%1$s> .
                 """.formatted(tierClass);
     }
 
@@ -2110,6 +2113,12 @@ public final class AuthorityResolver {
                           npa:bindingSubject  ?agent .
                       BIND(npa:regularProperty AS ?dirPred)
                     }
+                    # 3a. gen:hasAdmin is reserved for the admin tier. A custom role that
+                    #     declares it as its predicate must not materialize here: every admin
+                    #     lookup matches rows by (npa:inverseProperty gen:hasAdmin), so such a
+                    #     row — admitted by this later, weaker tier — would be read as an admin
+                    #     row by the admin closure and all admin-gated passes.
+                    FILTER (?pred != gen:hasAdmin)
                     # 4. Common instantiation columns. ?instSpace was resolved to this ref
                     #    above (canonical or owl:sameAs alias), so an alias-named instantiation
                     #    joins the same ?spaceRef as a canonical one. The materialized row still
