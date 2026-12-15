@@ -450,10 +450,14 @@ public final class AuthorityResolver {
      *       downstream entries; the periodic worker turns that into a from-scratch
      *       rebuild on its next pass.</li>
      *   <li>Run per-tier INSERTs in the same order as the full build.</li>
-     *   <li>Late-arrival sweep: if any structural row was added, re-run downstream
-     *       tier INSERTs with {@code lastProcessed = -1} to catch candidates whose
-     *       enabling event landed in this same cycle. Dedup filters protect
-     *       against double-insert.</li>
+     *   <li>Late-arrival pass for the admin tier: if the cycle added an admin or a
+     *       space definition arrived, re-run the admin tier with
+     *       {@code lastProcessed = -1}, so that an admin grant loaded in an earlier
+     *       cycle than the definition or grant that gives it effect is admitted.</li>
+     *   <li>Late-arrival sweep: if any structural row was added, or a maintainer or
+     *       member, re-run downstream tier INSERTs with {@code lastProcessed = -1}
+     *       to catch candidates that were loaded before their enabling event.
+     *       Dedup filters protect against double-insert.</li>
      *   <li>Bump {@code processedUpTo} to {@code currentLoadCounter}.</li>
      * </ol>
      */
@@ -482,12 +486,24 @@ public final class AuthorityResolver {
         // the meta repo's own load numbers, hence its own watermark.
         int pendingMirrored = mirrorPendingAccountsSafely(graph, /*fromScratch=*/ false);
         TierInsertedTriples counts = runAllTierLoops(graph, lastProcessed);
+        // Late arrival in the admin tier: an admin grant can be loaded in an earlier cycle
+        // than what gives it effect, namely the definition that names its signer as a root
+        // admin, or the grant that made its signer an admin. The regular pass looks only at
+        // grants in the delta, so the older grant is admitted here.
+        boolean newDefinitions = extractionsArrived(SpacesVocab.SPACE_DEFINITION, lastProcessed);
+        if (counts.admin > 0 || newDefinitions) {
+            counts.admin += runTierLabeled("admin(late)", graph, adminTierUpdate(graph, -1));
+        }
         boolean structuralAdds = (pendingMirrored > 0)
                 || (counts.admin > 0)
+                || newDefinitions
                 || (counts.alias > 0)
                 || (counts.presetAttachment > 0)
                 || (counts.attachment > 0)
                 || (counts.subSpace > 0)
+                // A new maintainer or member gives effect to grants they signed before.
+                || (counts.maintainer > 0)
+                || (counts.member > 0)
                 || newRoleDeclarationsArrived(lastProcessed)
                 || newPresetAssignmentsArrived(lastProcessed);
         if (structuralAdds) {
@@ -496,9 +512,8 @@ public final class AuthorityResolver {
             // Sub-space admit is also re-run here for Mode-B late-arrival (a new
             // partner declaration can validate an older primary that the regular
             // pass's load-number filter excluded). The URL-prefix fallback also
-            // re-runs so newly-orphaned children pick up derived edges. Skip the
-            // admin tier — its only enabling event is the admin grant itself,
-            // already handled by the regular pass.
+            // re-runs so newly-orphaned children pick up derived edges. The admin
+            // tier has its own late pass above.
             TierInsertedTriples lateCounts = runDownstreamWithoutLoadFilter(graph);
             counts.alias              += lateCounts.alias;
             counts.presetAttachment   += lateCounts.presetAttachment;
