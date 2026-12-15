@@ -1,3 +1,21 @@
+## [1.31.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.1...nanopub-query-1.31.2) (2026-12-15)
+
+### Bug Fixes
+
+* **spaces:** admit role grants loaded before what gives them effect ([a2c9e96](https://github.com/knowledgepixels/nanopub-query/commit/a2c9e9662b79e5fce248f8f1f4997c5fdc7bc5b4))
+
+### Documentation
+
+* **spaces:** correct the regular/inverse role directions in comments ([b7bb577](https://github.com/knowledgepixels/nanopub-query/commit/b7bb577c0dae0343d1030e1d828c28706275983a)), closes [#62](https://github.com/knowledgepixels/nanopub-query/issues/62)
+
+### Tests
+
+* **spaces:** replay live space records through the resolver ([786443d](https://github.com/knowledgepixels/nanopub-query/commit/786443d89ef647c1c1344931f811083a2c5a077d))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([0343ee9](https://github.com/knowledgepixels/nanopub-query/commit/0343ee9358dae3548f01f85a9bf93b0a2e6c6d24))
+
 ## [1.31.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.0...nanopub-query-1.31.1) (2026-12-14)
 
 ### Bug Fixes
