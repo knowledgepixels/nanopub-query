@@ -1055,3 +1055,19 @@ Common UI filters as one-line additions before `GROUP BY`:
 - Unit: closures, incremental delta correctness (same result as a full rebuild), invalidation cleanup (sticky, non-cascading), rebuild idempotence. Sub-space-specific: `npa:hasIdPrefix` enumeration matches the IRI normalisation (no trailing slash, no host-only-with-extra-segment edge cases).
 - Integration: space definition, admin chain depth ≥ 2, role definition + attachment + instantiation, supersession, trust-state flip (full rebuild + pointer flip + old-graph drop), root retraction. Sub-space-specific: Mode-A admit (single dual-admin publisher); Mode-B admit (two single-side admin publishers, both orderings tested); URL-prefix fallback appears for declaration-less child and is suppressed once any non-invalidated declaration on that child exists; invalidating one of two co-declarations drops the link; invalidating the sole Mode-A declaration drops the link and re-engages the URL-prefix fallback on rebuild.
 - End-to-end: Space page renders from `spaces` alone; steady-state reads do not `SERVICE`-join to `trust` (the mirror step runs at trust-state-flip time via Java-level cross-repo copy, not at read time). Nanodash sub-space panel renders entirely from one query against `npass:<…>` instead of the URL-regex map.
+
+### Replay on live records
+
+`ResolverReplayExperimentTest` runs the resolver on an export of the space records of a live instance, in the in-memory test store. It is skipped in a normal test run and needs a data directory:
+
+```
+scripts/export-spaces-replay-input.sh /tmp/replay
+./mvnw test -Dtest=ResolverReplayExperimentTest -Dspaces.experiment.data=/tmp/replay -Dspaces.experiment.runs=5
+./mvnw test -Dtest=ResolverReplayExperimentTest -Dspaces.experiment.data=/tmp/replay -Dspaces.experiment.part=inject
+```
+
+The first call loads the records in the instance's own order and in random orders, in 20 batches with one incremental cycle each, and compares the result with a full build over the same records. The second adds generated records to the real ones: grants, revocations, attachments, definitions and retractions by an agent without a role or with too low a role, which must change nothing in an existing space, and authorized ones, whose effect it reports. The class comment lists the options (`batches=1` tests the full build alone, `subset=additions` leaves out everything that removes something) and what is asserted. Reports go to `<data-dir>/results`: one line per order in `runs-*.csv`, every differing row in `differences-*.tsv`, and one `inject-<class>.txt` per kind of generated record.
+
+On about 5,000 space nanopubs a full build takes about a minute and an order with 20 cycles five to ten minutes on one core, so a long series is best split over several JVMs through the class's `main` method, one range of seeds each (`-Dspaces.experiment.seedFrom`).
+
+Two differences between incremental cycles and a full build are expected and reported without failing the test: before a flagged rebuild, rows whose basis was retracted are still there; and without any flag, the graphs can differ in which grant record backs an admin who has several, and in the `DerivedSubSpaceLink` tag on a sub-space link whose declaration arrived later.
