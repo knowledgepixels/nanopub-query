@@ -991,8 +991,9 @@ class AuthorityResolverPipelineTest {
 
             assertFalse(resolver().applyInvalidations(g, 10L));
             assertFalse(resolver().readNeedsFullRebuild());
-            // 4 gates + 11 checks (three of them per revocation tier) + 2 deletes.
-            assertEquals(17, store.prepared().size(), String.join("\n----\n", store.prepared()));
+            // 4 gates + 12 checks (three of them per revocation tier, one for the admin
+            // row of a root definition's signer on a dead ref) + 2 deletes.
+            assertEquals(18, store.prepared().size(), String.join("\n----\n", store.prepared()));
         }
     }
 

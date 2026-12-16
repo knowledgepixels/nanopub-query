@@ -115,6 +115,13 @@ public final class SpacesVocab {
     /** Trust-seed admin agents attached to a root {@link #SPACE_DEFINITION}. */
     public static final IRI HAS_ROOT_ADMIN = vf.createIRI(NPA.NAMESPACE, "hasRootAdmin");
 
+    /**
+     * State-graph marker on a {@link #SPACE_REF}: an agent who is a root admin of the ref
+     * because their trust-approved key signed its root definition, where that definition
+     * does not name them with {@link #HAS_ROOT_ADMIN}.
+     */
+    public static final IRI HAS_IMPLIED_ROOT_ADMIN = vf.createIRI(NPA.NAMESPACE, "hasImpliedRootAdmin");
+
     /** Links any extraction entry to the nanopub it was derived from. */
     public static final IRI VIA_NANOPUB = vf.createIRI(NPA.NAMESPACE, "viaNanopub");
 

@@ -103,7 +103,8 @@ The latest-wins comparison is `COALESCE(?negCreated, epoch) > COALESCE(?candCrea
 
 **Admin authority arms.** Admin-target revocations use their own single builder, `adminRevocationAuthorityArms()`:
 a UNION of a *root-admin* arm (`revokerRootAdminGraphBlock`: the revoking key resolves via the mirrored
-`AccountState` to an agent the ref's root definition names with `npa:hasRootAdmin`) and the self arm. It is consumed
+`AccountState` to an agent the ref's root definition names with `npa:hasRootAdmin`), the same for the signer of the
+root definition (`revokerImpliedRootAdminGraphBlock`, §5a), and the self arm. It is consumed
 by both `adminRevocationSuppressionFilter` and `adminRevocationCheckWhere`. The root-admin arm reads the seed in
 `npa:spacesGraph`, **not** the materialized admin rows, so it holds from the first admin-tier pass of a full build.
 
@@ -142,6 +143,40 @@ FILTER NOT EXISTS {
 
 so any revocation against a root admin is structurally inert. This **overrides self-leave** (decision D2): a root
 admin who wants out must migrate the ref. No re-stamp, no re-ingest, zero consumer impact.
+
+## 5a. The signer of the root definition is a root admin
+
+The key that signs a root definition can always retract it (retraction is honoured from the same key), and
+retracting the last live definition removes the ref with every role in it. That power sits above every admin, so
+the agent who holds it is a root admin of the ref, whether the definition names them or not. Without this, an agent
+with no role in a space could end it, which is the one way a lower tier could change who holds a higher one.
+
+- **Rule.** Root admins of a ref = the agents its root definition names with `gen:hasAdmin` (`npa:hasRootAdmin`)
+  **plus** the agent for whom the trust state approves the key that signed the root definition. A root definition
+  signed with a key that is approved for nobody implies nobody.
+- **Best practice.** A root definition should still name its signer among its admins. The admin set can then be
+  read from the assertion alone, and consumers that do not know this rule see the same admins. For such a
+  definition nothing changes: no marker is written and the state graph is the same as before.
+- **Consequence.** Whoever sets up a space on behalf of others becomes a permanent root admin of it (§5, D2). To
+  avoid that, the root definition has to be published by one of the intended admins.
+
+Implementation (no change to the extraction graph, so no re-extraction):
+
+- `impliedRootAdminMarkUpdate` writes `?spaceRef npa:hasImpliedRootAdmin ?agent` into the state graph for the
+  signer of the root definition (the `npa:SpaceDefinition` whose `npa:viaNanopub` is the ref's `npa:rootNanopub`),
+  resolved through the mirrored `npa:AccountState` rows, where the definition does not name that agent. The marker
+  depends only on the root definition and the trust state, so it is written when the root definition arrives and
+  never removed.
+- `impliedRootAdminRowUpdate` gives such an agent an admin row for a live ref (`npa:viaNanopub` = the root
+  nanopub), unless they already have one. Both run before the admin tier, whose closed-over branch then reads the
+  row like any other. The row step has no load-number filter, so the row is put back in the cycle in which
+  `adminInvalidationDelete` removed it because the root nanopub was superseded by a continuation revision.
+- `impliedRootAdminDeadRefDelete` removes the row when the ref dies through the retraction of a later definition
+  (structural, like every admin-row removal).
+- The exemption of §5 and the root-admin arm of §4 read the marker next to `npa:hasRootAdmin`, so the signer
+  cannot be revoked and can revoke admins.
+
+An existing state graph gets the markers of earlier root definitions with its next full build.
 
 ## 6. Decisions
 

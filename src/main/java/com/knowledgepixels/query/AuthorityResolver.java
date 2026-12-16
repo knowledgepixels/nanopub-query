@@ -51,7 +51,8 @@ import com.knowledgepixels.query.vocabulary.SpacesVocab;
  * <p>Incremental cycle order: invalidation DELETEs (admin RI / RoleAssignment /
  * non-admin RI) → trust mirror-step delta is implicit (rebuilt only on full build) →
  * pending-account mirror delta (issue #195, bounded by its own meta-repo watermark) →
- * per-tier INSERTs (admin → alias → attachment → maintainer → member → observer) →
+ * per-tier INSERTs (root-definition signer as root admin → admin → alias → attachment →
+ * maintainer → member → observer) →
  * late-arrival sweep (re-run downstream tiers without the load-number filter
  * iff this cycle added any structural rows). Sets {@code npa:needsFullRebuild}
  * when an admin RI / RoleAssignment / RoleDeclaration was invalidated; periodic
@@ -573,6 +574,14 @@ public final class AuthorityResolver {
             executeUpdate(adminInvalidationDelete(graph, lastProcessed));
             structural = true;
         }
+        // Admin row of a root definition's signer whose ref has just died through the
+        // retraction of a later definition (the row hangs on the root nanopub, which the
+        // check above only sees when the root nanopub itself is invalidated in the delta).
+        if (delta.invalidators() && wouldInvalidate(graph, lastProcessed, /*adminPinned=*/ true,
+                            impliedRootAdminDeadRefCheckWhere(graph))) {
+            executeUpdate(impliedRootAdminDeadRefDelete(graph));
+            structural = true;
+        }
         if (delta.invalidators() && wouldInvalidate(graph, lastProcessed, /*adminPinned=*/ false,
                             roleAssignmentInvalidationCheckWhere(graph, lastProcessed))) {
             executeUpdate(roleAssignmentInvalidationDelete(graph, lastProcessed));
@@ -915,7 +924,13 @@ public final class AuthorityResolver {
      */
     TierInsertedTriples runAllTierLoops(IRI graph, long lastProcessed) {
         TierInsertedTriples c = new TierInsertedTriples();
-        c.admin = runTierLabeled("admin", graph, adminTierUpdate(graph, lastProcessed));
+        // The signer of a root definition is a root admin of its ref even where the
+        // definition does not name them. The marker and the row come before the admin
+        // tier, whose closed-over branch then reads the row like any other admin row.
+        c.admin = runTierLabeled("admin(root-signer)", graph,
+                impliedRootAdminMarkUpdate(graph, lastProcessed));
+        c.admin += runTierLabeled("admin(root-signer-row)", graph, impliedRootAdminRowUpdate(graph));
+        c.admin += runTierLabeled("admin", graph, adminTierUpdate(graph, lastProcessed));
         // Alias admit runs after the admin closure has settled (both the authority
         // gate and the anti-hijack check read the admin set) and before attachment /
         // role tiers (their alias-aware admin lookups consume the npa:sameAsSpace edge
@@ -1078,7 +1093,22 @@ public final class AuthorityResolver {
      */
     private static String adminRevocationAuthorityArms(IRI graph) {
         return "{ " + revokerRootAdminGraphBlock(graph) + " }\nUNION\n{ "
+                + revokerImpliedRootAdminGraphBlock(graph) + " }\nUNION\n{ "
                 + revokerSelfGraphBlock(graph) + " }";
+    }
+
+    /**
+     * Inner block matching a revoker who is a root admin of {@code ?spaceRef} because their
+     * key signed its root definition ({@link #impliedRootAdminMarkUpdate}). Like
+     * {@link #revokerRootAdminGraphBlock}, it reads data the admin closure does not
+     * produce: the marker depends only on the root definition and the trust state.
+     */
+    private static String revokerImpliedRootAdminGraphBlock(IRI graph) {
+        return String.format("""
+                GRAPH <%1$s> {
+                  ?revAcct a npa:AccountState ; npa:pubkey ?revPkh ; npa:agent ?revAgent .
+                  ?spaceRef npa:hasImpliedRootAdmin ?revAgent .
+                }""", graph);
     }
 
     /** Inner {@code GRAPH} block matching a revoker who holds {@code tier} in {@code ?spaceRef}. */
@@ -1184,6 +1214,10 @@ public final class AuthorityResolver {
                     ?rootDef a npa:SpaceDefinition ;
                              npa:forSpaceRef  ?spaceRef ;
                              npa:hasRootAdmin ?agent .
+                  } }
+                  # The signer of the root definition is a root admin too, and exempt.
+                  FILTER NOT EXISTS { GRAPH <%1$s> {
+                    ?spaceRef npa:hasImpliedRootAdmin ?agent .
                   } }
                   # The revocation must name the ref's own Space IRI. Aliases are derived
                   # after the admin tier, so they cannot decide an admin revocation.
@@ -1572,6 +1606,169 @@ public final class AuthorityResolver {
                   %2$s
                 }
                 """.formatted(SpacesVocab.SPACES_GRAPH, invalidationFilter("liveNp"));
+    }
+
+    /** The negation of {@link #spaceRefAliveFilter}: every definition of {@code ?spaceRef} is invalidated. */
+    private static String spaceRefDeadFilter() {
+        return """
+                FILTER NOT EXISTS {
+                  GRAPH <%1$s> {
+                    ?liveDef a npa:SpaceDefinition ;
+                             npa:forSpaceRef ?spaceRef ;
+                             npa:viaNanopub  ?liveNp .
+                  }
+                  %2$s
+                }
+                """.formatted(SpacesVocab.SPACES_GRAPH, invalidationFilter("liveNp"));
+    }
+
+    /**
+     * Marks the signer of a root definition as a root admin of its space ref, where the
+     * definition does not name that agent itself: {@code ?spaceRef npa:hasImpliedRootAdmin
+     * ?agent} in the state graph. The key that signs the root definition can always retract
+     * it, so its agent holds the role that goes with that power, named or not. Naming the
+     * signer in the definition remains the recommended practice, and then no marker is
+     * written and nothing changes for that ref.
+     *
+     * <p>The root definition of a ref is the {@code npa:SpaceDefinition} whose
+     * {@code npa:viaNanopub} is the ref's {@code npa:rootNanopub}. Its key is resolved
+     * through the mirrored trust-approved {@code npa:AccountState} rows, so a root
+     * definition signed with a key that is not approved implies nobody. The marker depends
+     * only on the root definition and the trust state, both of which are fixed for the
+     * lifetime of a state graph, so it is written once, when the root definition arrives,
+     * and is never removed. Whether the ref is alive is checked where the marker is used
+     * ({@link #impliedRootAdminRowUpdate}); the exemption from revocation reads it as is,
+     * like {@code npa:hasRootAdmin}.
+     *
+     * <p>Runs before {@link #adminTierUpdate}. No change to the extraction graph is needed.
+     */
+    static String impliedRootAdminMarkUpdate(IRI graph, long lastProcessed) {
+        return """
+                PREFIX npa:  <%1$s>
+                PREFIX gen:  <%2$s>
+                INSERT { GRAPH <%3$s> {
+                  ?spaceRef npa:hasImpliedRootAdmin ?agent .
+                } }
+                WHERE {
+                  GRAPH <%4$s> {
+                    ?spaceRef npa:rootNanopub ?rootNp .
+                    ?def a npa:SpaceDefinition ;
+                         npa:forSpaceRef ?spaceRef ;
+                         npa:viaNanopub  ?rootNp ;
+                         npa:pubkeyHash  ?pkh .
+                  }
+                  GRAPH <%5$s> {
+                    ?rootNp npa:hasLoadNumber ?ln .
+                    FILTER (?ln > %6$d)
+                  }
+                  GRAPH <%3$s> {
+                    ?acct a npa:AccountState ;
+                          npa:pubkey ?pkh ;
+                          npa:agent  ?agent .
+                  }
+                  FILTER NOT EXISTS { GRAPH <%4$s> { ?def npa:hasRootAdmin ?agent . } }
+                  FILTER NOT EXISTS { GRAPH <%3$s> { ?spaceRef npa:hasImpliedRootAdmin ?agent . } }
+                }
+                """.formatted(
+                NPA.NAMESPACE,
+                GEN.NAMESPACE,
+                graph,
+                SpacesVocab.SPACES_GRAPH,
+                NPA.GRAPH,
+                lastProcessed);
+    }
+
+    /**
+     * Gives each implied root admin ({@link #impliedRootAdminMarkUpdate}) of a live space
+     * ref an admin row, unless the agent already has one for that ref. The row is what the
+     * closed-over branch of {@link #adminTierUpdate} reads, so the records this agent signed
+     * count from here on, and it is what consumers list. Its {@code npa:viaNanopub} is the
+     * root nanopub, and its subject is minted from the root definition's entry and the ref.
+     *
+     * <p>No load-number filter: the row is put back in the same cycle when
+     * {@code adminInvalidationDelete} removed it because the root nanopub was superseded by
+     * a continuation revision, which leaves the ref alive (issue #110). The marker join
+     * keeps this to the few refs whose root definition does not name its signer.
+     */
+    static String impliedRootAdminRowUpdate(IRI graph) {
+        return """
+                PREFIX npa:  <%1$s>
+                PREFIX gen:  <%2$s>
+                INSERT { GRAPH <%3$s> {
+                  ?sri a gen:RoleInstantiation ;
+                       npa:forSpaceRef ?spaceRef ;
+                       npa:forSpace ?space ;
+                       npa:inverseProperty gen:hasAdmin ;
+                       npa:hasRoleType gen:AdminRole ;
+                       npa:forAgent ?agent ;
+                       npa:viaNanopub ?rootNp .
+                } }
+                WHERE {
+                  GRAPH <%3$s> {
+                    ?spaceRef npa:hasImpliedRootAdmin ?agent .
+                  }
+                  GRAPH <%4$s> {
+                    ?spaceRef npa:rootNanopub ?rootNp ;
+                              npa:spaceIri    ?space .
+                    ?def a npa:SpaceDefinition ;
+                         npa:forSpaceRef ?spaceRef ;
+                         npa:viaNanopub  ?rootNp .
+                  }
+                  %5$s
+                  BIND(IRI(CONCAT(STR(?def), "__", ENCODE_FOR_URI(STR(?spaceRef)))) AS ?sri)
+                  FILTER NOT EXISTS { GRAPH <%3$s> {
+                    ?existing a gen:RoleInstantiation ;
+                              npa:forSpaceRef ?spaceRef ;
+                              npa:forAgent ?agent ;
+                              npa:inverseProperty gen:hasAdmin .
+                  } }
+                }
+                """.formatted(
+                NPA.NAMESPACE,
+                GEN.NAMESPACE,
+                graph,
+                SpacesVocab.SPACES_GRAPH,
+                spaceRefAliveFilter());
+    }
+
+    /**
+     * WHERE clause matching the admin row of an implied root admin
+     * ({@link #impliedRootAdminRowUpdate}) whose space ref is no longer alive. The row hangs
+     * on the root nanopub, so {@code adminInvalidationDelete} removes it only when the root
+     * nanopub itself is invalidated in the delta. This covers the other case, a ref that
+     * dies when a later definition is retracted after the root nanopub was superseded.
+     */
+    static String impliedRootAdminDeadRefCheckWhere(IRI graph) {
+        return String.format("""
+                  GRAPH <%1$s> {
+                    ?spaceRef npa:hasImpliedRootAdmin ?agent .
+                    ?sri a gen:RoleInstantiation ;
+                         npa:forSpaceRef     ?spaceRef ;
+                         npa:inverseProperty gen:hasAdmin ;
+                         npa:forAgent        ?agent ;
+                         npa:viaNanopub      ?rootNp .
+                  }
+                  GRAPH <%2$s> {
+                    ?spaceRef npa:rootNanopub ?rootNp .
+                  }
+                  %3$s
+                """, graph, SpacesVocab.SPACES_GRAPH, spaceRefDeadFilter());
+    }
+
+    /** DELETE template for {@link #impliedRootAdminDeadRefCheckWhere}. Structural, like every admin-row removal. */
+    static String impliedRootAdminDeadRefDelete(IRI graph) {
+        return String.format("""
+                PREFIX npa: <%1$s>
+                PREFIX gen: <%2$s>
+                DELETE { GRAPH <%3$s> {
+                  ?sri ?p ?o .
+                } }
+                WHERE {
+                  GRAPH <%3$s> { ?sri ?p ?o . }
+                %4$s
+                }
+                """, NPA.NAMESPACE, GEN.NAMESPACE, graph,
+                impliedRootAdminDeadRefCheckWhere(graph));
     }
 
     /**
@@ -3331,6 +3528,10 @@ public final class AuthorityResolver {
                     ?rootDef a npa:SpaceDefinition ;
                              npa:forSpaceRef  ?spaceRef ;
                              npa:hasRootAdmin ?agent .
+                  } }
+                  # The signer of the root definition is a root admin too, and exempt.
+                  FILTER NOT EXISTS { GRAPH <%1$s> {
+                    ?spaceRef npa:hasImpliedRootAdmin ?agent .
                   } }
                   OPTIONAL { GRAPH <%2$s> {
                     ?riSrc npa:viaNanopub ?np ;
