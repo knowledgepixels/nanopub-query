@@ -213,9 +213,11 @@ therefore let a non-admin re-label or re-describe a space without creating a riv
 Rule, enforced in the read path (`get-spaces`), not in materialization:
 
 - The **root definition** (the one whose `npa:viaNanopub` equals the ref's
-  `npa:rootNanopub`) is trusted by construction — its NPID *is* the ref identity. Note
-  that its *signer* need not be in its own `npa:hasRootAdmin` set (spaces are sometimes
-  set up on behalf of their admins), so no signer check applies to it.
+  `npa:rootNanopub`) is trusted by construction — its NPID *is* the ref identity. Its
+  *signer* need not be in its own `npa:hasRootAdmin` set (spaces are sometimes set up on
+  behalf of their admins), so no signer check applies to it. The signer is a root admin
+  of the ref all the same: the materializer adds the agent of the signing key where the
+  definition does not name them (see `design-role-revocation.md` §5a).
 - A **non-root definition** supplies display data (label, type, description, dates,
   alt-IDs, default provenance) only if its `npa:pubkeyHash` resolves to a validated
   admin of the ref — i.e. it matches the same per-ref admin set that
