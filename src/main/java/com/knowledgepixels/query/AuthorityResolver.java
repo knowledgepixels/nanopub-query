@@ -1461,6 +1461,14 @@ public final class AuthorityResolver {
      * to the root NPID, which is the immutable space-ref identity, so superseding the
      * root <em>nanopub</em> with a continuation revision must not strip the seed —
      * only retracting every definition of the ref removes it. See issue #110.
+     *
+     * <p>The seed also needs a root definition whose key is approved for an agent. That
+     * agent is a root admin ({@link #impliedRootAdminMarkUpdate}), so the key that can
+     * retract the root definition always belongs to an admin. A root definition under a
+     * key that is approved for nobody seeds no admin, and its space ref then has no role,
+     * attachment, alias or maintained resource, because all of these need an admin. The
+     * trust state is fixed for the lifetime of a state graph, so the state graph built
+     * after the key is approved has the seed.
      */
     static String adminTierUpdate(IRI graph, long lastProcessed) {
         // Order tuned for RDF4J's evaluator:
@@ -1508,9 +1516,16 @@ public final class AuthorityResolver {
                     GRAPH <%4$s> {
                       ?def a npa:SpaceDefinition ;
                            npa:forSpaceRef  ?spaceRef ;
-                           npa:hasRootAdmin ?publisher .
+                           npa:hasRootAdmin ?publisher ;
+                           npa:pubkeyHash   ?rootPkh .
                       ?spaceRef npa:spaceIri ?space .
                     }
+                    # The root definition counts only if its key is approved for an agent.
+                    # That agent is a root admin, so nobody without a role can retract it.
+                    FILTER EXISTS { GRAPH <%3$s> {
+                      ?rootAcct a npa:AccountState ;
+                                npa:pubkey ?rootPkh .
+                    } }
                     %7$s
                   }
                   UNION
@@ -1633,7 +1648,8 @@ public final class AuthorityResolver {
      * <p>The root definition of a ref is the {@code npa:SpaceDefinition} whose
      * {@code npa:viaNanopub} is the ref's {@code npa:rootNanopub}. Its key is resolved
      * through the mirrored trust-approved {@code npa:AccountState} rows, so a root
-     * definition signed with a key that is not approved implies nobody. The marker depends
+     * definition signed with a key that is not approved implies nobody, and seeds nobody
+     * either ({@link #adminTierUpdate}). The marker depends
      * only on the root definition and the trust state, both of which are fixed for the
      * lifetime of a state graph, so it is written once, when the root definition arrives,
      * and is never removed. Whether the ref is alive is checked where the marker is used
