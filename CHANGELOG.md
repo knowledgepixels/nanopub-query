@@ -1,3 +1,18 @@
+## [1.32.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.2...nanopub-query-1.32.0) (2026-12-16)
+
+### Features
+
+* **spaces:** treat the signer of a root definition as a root admin ([d8dae1e](https://github.com/knowledgepixels/nanopub-query/commit/d8dae1e2fb593092d2f86582105c346d0400ca09))
+
+### Dependency updates
+
+* **core-deps:** update dependency org.nanopub:nanopub to v1.103.0 ([be73405](https://github.com/knowledgepixels/nanopub-query/commit/be734057b86f2bb1752fb872661c51ad90a2d15e))
+* **deps:** update vertx.version to v5.2.4 ([e16ed73](https://github.com/knowledgepixels/nanopub-query/commit/e16ed73933618cd21eebaea82532bb092ac4b726))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([467efa7](https://github.com/knowledgepixels/nanopub-query/commit/467efa7bee29aefc270a71b6388018d9ff6e3836))
+
 ## [1.31.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.1...nanopub-query-1.31.2) (2026-12-15)
 
 ### Bug Fixes
