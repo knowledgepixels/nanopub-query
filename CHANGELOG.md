@@ -1,3 +1,13 @@
+## [1.33.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.32.0...nanopub-query-1.33.0) (2026-12-16)
+
+### Features
+
+* **spaces:** a root definition counts only under an approved key ([0a54697](https://github.com/knowledgepixels/nanopub-query/commit/0a546975d62c0617e3dad78b815b549834f489b8))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([7256a57](https://github.com/knowledgepixels/nanopub-query/commit/7256a57e6d14e2ec7e15727f0ef7a9a7a5318bf5))
+
 ## [1.32.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.31.2...nanopub-query-1.32.0) (2026-12-16)
 
 ### Features
