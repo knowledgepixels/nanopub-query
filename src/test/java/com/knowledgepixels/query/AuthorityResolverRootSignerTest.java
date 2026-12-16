@@ -29,7 +29,8 @@ import com.knowledgepixels.query.vocabulary.SpacesVocab;
  * The agent whose key signs a root definition is a root admin of that space ref, also where
  * the definition does not name them. The key can always retract the root definition, so its
  * agent holds the role that goes with that power. A root definition that names its signer
- * gives the same state as before.
+ * gives the same state as before. A root definition under a key that is approved for nobody
+ * seeds no admin at all, so that only an admin can ever retract a root definition that counts.
  */
 class AuthorityResolverRootSignerTest {
 
@@ -105,6 +106,33 @@ class AuthorityResolverRootSignerTest {
         assertFalse(ask("<" + R1 + "> npa:hasImpliedRootAdmin ?anyone ."), "no agent signs with this key");
         assertFalse(admin(BOB));
         assertFalse(admin(ALICE), "the root definition is signed by no admin, so it lists nobody");
+    }
+
+    @Test
+    void keyThatIsNotApproved_seedsNobody() {
+        rootDefinition(PKH_X, ALICE);
+        adminGrant("grantA", ALICE, PKH_A, NEW);   // Alice names herself
+        adminGrant("grantC", CAROL, PKH_A, NEW);   // and Carol
+        build();
+        assertFalse(admin(ALICE), "a root definition under a key without approval seeds no admin");
+        assertFalse(admin(CAROL), "so the grants of the agents it names do not count");
+        assertFalse(ask("?ri a gen:RoleInstantiation ; npa:forSpaceRef <" + R1 + "> ."), "the ref has no role at all");
+    }
+
+    @Test
+    void keyThatIsApprovedLater_seedsInTheNextStateGraph() {
+        rootDefinition(PKH_X, ALICE);
+        adminGrant("grantC", CAROL, PKH_A, NEW);
+        build();
+        assertFalse(admin(CAROL));
+
+        // A new trust state approves the key, and with it comes a new state graph.
+        resetState();
+        account("acctX", BOB, PKH_X);
+        build();
+        assertTrue(admin(BOB), "the signer is a root admin now");
+        assertTrue(admin(ALICE), "and the root definition lists the admin it names");
+        assertTrue(admin(CAROL), "whose grant counts");
     }
 
     @Test

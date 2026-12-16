@@ -152,8 +152,13 @@ the agent who holds it is a root admin of the ref, whether the definition names 
 with no role in a space could end it, which is the one way a lower tier could change who holds a higher one.
 
 - **Rule.** Root admins of a ref = the agents its root definition names with `gen:hasAdmin` (`npa:hasRootAdmin`)
-  **plus** the agent for whom the trust state approves the key that signed the root definition. A root definition
-  signed with a key that is approved for nobody implies nobody.
+  **plus** the agent for whom the trust state approves the key that signed the root definition.
+- **A root definition counts only under an approved key.** A root definition signed with a key that is approved
+  for nobody implies nobody and seeds nobody: the admins it names are no root admins, so the ref has no admin and
+  with that no role, attachment, alias or maintained resource. Otherwise the holder of that key, who has no role,
+  could still retract the definition and end the space. With the rule, every root definition that counts can only
+  be retracted by a root admin. The ref gets its admins with the state graph that is built after the key is
+  approved (the trust state is fixed for the lifetime of a state graph).
 - **Best practice.** A root definition should still name its signer among its admins. The admin set can then be
   read from the assertion alone, and consumers that do not know this rule see the same admins. For such a
   definition nothing changes: no marker is written and the state graph is the same as before.
@@ -176,7 +181,11 @@ Implementation (no change to the extraction graph, so no re-extraction):
 - The exemption of §5 and the root-admin arm of §4 read the marker next to `npa:hasRootAdmin`, so the signer
   cannot be revoked and can revoke admins.
 
-An existing state graph gets the markers of earlier root definitions with its next full build.
+- The seed branch of `adminTierUpdate` requires an `npa:AccountState` row for the key of the root definition
+  (`npa:pubkeyHash` on the `npa:SpaceDefinition` that carries `npa:hasRootAdmin`).
+
+An existing state graph gets the markers of earlier root definitions with its next full build, and loses the
+admins of a ref whose root definition has a key without approval with that build as well.
 
 ## 6. Decisions
 

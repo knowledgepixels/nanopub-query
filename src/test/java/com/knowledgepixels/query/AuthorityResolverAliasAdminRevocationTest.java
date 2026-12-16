@@ -69,6 +69,7 @@ class AuthorityResolverAliasAdminRevocationTest {
         c.add(ex("def_R1"), RDF.TYPE, SpacesVocab.SPACE_DEFINITION, SPACES);
         c.add(ex("def_R1"), SpacesVocab.FOR_SPACE_REF, R1, SPACES);
         c.add(ex("def_R1"), SpacesVocab.HAS_ROOT_ADMIN, DAVE, SPACES);
+        c.add(ex("def_R1"), SpacesVocab.PUBKEY_HASH, PKH_D, SPACES);   // Dave signs it
         c.add(ex("def_R1"), SpacesVocab.VIA_NANOPUB, ex("np_def"), SPACES);
         // Dave affirms himself and grants Alice the admin role.
         adminGrant("grantD", DAVE, PKH_D, OLD);

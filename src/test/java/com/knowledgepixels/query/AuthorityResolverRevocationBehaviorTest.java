@@ -71,6 +71,7 @@ class AuthorityResolverRevocationBehaviorTest {
         c.add(ex("def_R1"), RDF.TYPE, SpacesVocab.SPACE_DEFINITION, SPACES);
         c.add(ex("def_R1"), SpacesVocab.FOR_SPACE_REF, R1, SPACES);
         c.add(ex("def_R1"), SpacesVocab.HAS_ROOT_ADMIN, DAVE, SPACES);
+        c.add(ex("def_R1"), SpacesVocab.PUBKEY_HASH, PKH_D, SPACES);   // Dave signs it
     }
 
     @AfterEach

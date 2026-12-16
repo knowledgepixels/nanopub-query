@@ -118,8 +118,8 @@ class AuthorityResolverSpaceRefIsolationTest {
         conn.add(R1, SpacesVocab.SPACE_IRI, S, SPACES);
         conn.add(R2, SpacesVocab.SPACE_IRI, S, SPACES);
 
-        spaceDef(ex("def1"), R1, ALICE, ex("rootNp1"));
-        spaceDef(ex("def2"), R2, BOB, ex("rootNp2"));
+        spaceDef(ex("def1"), R1, ALICE, PKH_A, ex("rootNp1"));
+        spaceDef(ex("def2"), R2, BOB, PKH_B, ex("rootNp2"));
 
         acct(ex("acctA"), ALICE, PKH_A);
         acct(ex("acctB"), BOB, PKH_B);
@@ -133,10 +133,12 @@ class AuthorityResolverSpaceRefIsolationTest {
         adminRI(ex("ri_bobFrank"), FRANK, PKH_B, ex("np_bf"));
     }
 
-    private void spaceDef(IRI def, IRI ref, IRI rootAdmin, IRI viaNp) {
+    /** A root definition that names {@code rootAdmin} and is signed with that agent's key. */
+    private void spaceDef(IRI def, IRI ref, IRI rootAdmin, Literal pkh, IRI viaNp) {
         conn.add(def, RDF.TYPE, SpacesVocab.SPACE_DEFINITION, SPACES);
         conn.add(def, SpacesVocab.FOR_SPACE_REF, ref, SPACES);
         conn.add(def, SpacesVocab.HAS_ROOT_ADMIN, rootAdmin, SPACES);
+        conn.add(def, SpacesVocab.PUBKEY_HASH, pkh, SPACES);
         conn.add(def, SpacesVocab.VIA_NANOPUB, viaNp, SPACES);
         conn.add(viaNp, npa("hasLoadNumber"), vf.createLiteral(0L), ADMINGRAPH);
     }
