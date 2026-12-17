@@ -170,6 +170,16 @@ class AuthorityResolverConvenienceEdgeInvalidationTest {
         c.add(rc, SpacesVocab.SPACE_IRI, child, SPACES);
         c.add(rc, npa("hasIdPrefix"), parent, SPACES);
         c.add(rp, SpacesVocab.SPACE_IRI, parent, SPACES);
+        // The root definition of the child is signed by an admin of the parent (issue #296).
+        IRI childRoot = ex("np_pchild_root"), childDef = ex("def_pchild");
+        Literal parentAdminKey = vf.createLiteral("pkhParentAdmin");
+        c.add(rc, SpacesVocab.ROOT_NANOPUB, childRoot, SPACES);
+        c.add(childDef, RDF.TYPE, SpacesVocab.SPACE_DEFINITION, SPACES);
+        c.add(childDef, SpacesVocab.FOR_SPACE_REF, rc, SPACES);
+        c.add(childDef, SpacesVocab.VIA_NANOPUB, childRoot, SPACES);
+        c.add(childDef, SpacesVocab.PUBKEY_HASH, parentAdminKey, SPACES);
+        account("acctParentAdmin", ex("parentAdmin"), parentAdminKey);
+        admin("adm_pparent", rp, parent, ex("parentAdmin"));
         runToFixpoint(AuthorityResolver.subSpacePrefixFallbackUpdate(STATE));
         assertTrue(edge(rc, npa("isSubSpaceOf"), rp), "derived ref edge present");
 

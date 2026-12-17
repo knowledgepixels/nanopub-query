@@ -140,6 +140,7 @@ class AuthorityResolverSpaceRefIsolationTest {
         conn.add(def, SpacesVocab.HAS_ROOT_ADMIN, rootAdmin, SPACES);
         conn.add(def, SpacesVocab.PUBKEY_HASH, pkh, SPACES);
         conn.add(def, SpacesVocab.VIA_NANOPUB, viaNp, SPACES);
+        conn.add(ref, SpacesVocab.ROOT_NANOPUB, viaNp, SPACES);
         conn.add(viaNp, npa("hasLoadNumber"), vf.createLiteral(0L), ADMINGRAPH);
     }
 

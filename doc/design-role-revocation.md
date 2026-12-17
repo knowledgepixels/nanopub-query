@@ -159,6 +159,12 @@ with no role in a space could end it, which is the one way a lower tier could ch
   could still retract the definition and end the space. With the rule, every root definition that counts can only
   be retracted by a root admin. The ref gets its admins with the state graph that is built after the key is
   approved (the trust state is fixed for the lifetime of a state graph).
+- **A later definition keeps a ref alive only if a root admin signs it.** A ref is alive while its root definition,
+  or a later definition signed with the key of the root definition or by a root admin of the ref, is not
+  invalidated. Anybody can publish a later definition for any ref, so one by another agent counts for nothing:
+  it neither brings a ref back after its root admins retracted every definition, nor can its own retraction end
+  the ref. Admins by grant do not count here, only root admins, which follow from the root definition and the
+  trust state alone, so the check does not depend on the admin closure that it gates.
 - **Best practice.** A root definition should still name its signer among its admins. The admin set can then be
   read from the assertion alone, and consumers that do not know this rule see the same admins. For such a
   definition nothing changes: no marker is written and the state graph is the same as before.

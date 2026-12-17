@@ -138,7 +138,7 @@ If the loaded nanopub is additionally the space's root — detectable by `npa:ro
 
 These are the trust seed for the admin closure — trusted by construction because the root's NPID is part of the space ref, so no publisher-agent validation is needed. In the rootless transition case the nanopub is its own root, so the same rule applies and its admins seed the per-declaration space ref.
 
-The seed is anchored to the root NPID, which *is* the space-ref identity, so it must outlive supersession of the root *nanopub*. Updating a space publishes a new revision that `npx:supersedes` the prior root and re-roots to the same ref (`gen:hasRootDefinition`); being a continuation, it carries no `npa:hasRootAdmin` of its own. The materialiser therefore does **not** gate the seed on the root definition's own invalidation — it gates on the space ref still having at least one non-invalidated definition (see [Validation rule](#validation-rule) and issue #110). Only retracting *every* definition of the ref — the ref going dead — drops the seed. (An earlier design gated the seed with the per-`npa:viaNanopub` invalidation filter, which silently unmaterialised the entire role state of any space whose definition had ever been updated.)
+The seed is anchored to the root NPID, which *is* the space-ref identity, so it must outlive supersession of the root *nanopub*. Updating a space publishes a new revision that `npx:supersedes` the prior root and re-roots to the same ref (`gen:hasRootDefinition`); being a continuation, it carries no `npa:hasRootAdmin` of its own. The materialiser therefore does **not** gate the seed on the root definition's own invalidation — it gates on the space ref still having at least one non-invalidated definition that counts: the root definition, or a later definition signed with its key or by a root admin of the ref (see [Validation rule](#validation-rule), issue #110, and `design-role-revocation.md` §5a). Only retracting *every* such definition of the ref — the ref going dead — drops the seed. A later definition by any other agent keeps nothing alive. (An earlier design gated the seed with the per-`npa:viaNanopub` invalidation filter, which silently unmaterialised the entire role state of any space whose definition had ever been updated.)
 
 If the assertion contains one or more `<spaceIri> gen:isSubSpaceOf <parentIri>` triples for any declared `<spaceIri>` (rooted or transitional), additionally emit one `npa:SubSpaceDeclaration` per `(spaceIri, parentIri)` pair into `npa:spacesGraph`. See [Sub-space relations](#sub-space-relations).
 
@@ -301,7 +301,7 @@ FILTER NOT EXISTS {
 
 where `?np` is the source nanopub of the candidate being considered (`?entry npa:viaNanopub ?np`). `npa:spacesGraph` itself remains purely add-only — the materialiser doesn't write invalidation records there; it reads the raw `npx:invalidates` triple in `npa:graph`, which the loader maintains symmetrically in both load orderings. Covers the out-of-order case where an invalidation lands before its target.
 
-The **admin seed** is the exception: it is *not* filtered on the seed definition's own `npa:viaNanopub`. The `npa:hasRootAdmin` seed is anchored to the immutable space-ref identity, so it must survive supersession of the root nanopub by a continuation revision (issue #110). Instead the seed gates on the space ref still being alive — i.e. some definition of the same ref is non-invalidated:
+The **admin seed** is the exception: it is *not* filtered on the seed definition's own `npa:viaNanopub`. The `npa:hasRootAdmin` seed is anchored to the immutable space-ref identity, so it must survive supersession of the root nanopub by a continuation revision (issue #110). Instead the seed gates on the space ref still being alive — i.e. some definition of the same ref that counts (the root definition, or a later one signed with its key or by a root admin) is non-invalidated. The snippet below shows the liveness part only; `liveCountingDefinitionBlock` in `AuthorityResolver` adds the signer condition:
 
 ```sparql
 FILTER EXISTS {
@@ -702,6 +702,22 @@ WHERE {
     ?childRef  npa:spaceIri ?child ;
                npa:hasIdPrefix ?parent .
     ?parentRef npa:spaceIri ?parent .
+    # Authority (issue #296): the key of the child's root definition ...
+    ?childRef npa:rootNanopub ?childRootNp .
+    ?childRootDef a npa:SpaceDefinition ;
+                  npa:forSpaceRef ?childRef ;
+                  npa:viaNanopub  ?childRootNp ;
+                  npa:pubkeyHash  ?childRootPkh .
+  }
+  # ... is approved for an admin of the parent ref.
+  FILTER EXISTS {
+    GRAPH npass:<ts> {
+      ?acct a npa:AccountState ; npa:pubkey ?childRootPkh ; npa:agent ?childSigner .
+      ?adminRI a gen:RoleInstantiation ;
+               npa:forSpaceRef ?parentRef ;
+               npa:inverseProperty gen:hasAdmin ;
+               npa:forAgent ?childSigner .
+    }
   }
   # Suppress fallback for any child that already has a validated declaration in
   # npass:<…>. We check against the validated rows (not raw extraction-graph
@@ -721,7 +737,13 @@ WHERE {
 
 Suppression is **per child, all-or-nothing**: any single validated declaration on a child suppresses every fallback edge for that child. No partial mixing of approved and derived parents — once a space has *successfully* spoken (admin-of-both gate passed), its declarations are canonical. A child whose only declarations are unapproved or in-flight Mode B still gets URL-prefix fallback, so it isn't silently dropped.
 
-The `npa:DerivedSubSpaceLink` tag carries `npa:derivationKind npa:byUrlPrefix` so consumers that want to exclude derived links can `FILTER NOT EXISTS { ?tag npa:childSpace ?child ; npa:parentSpace ?parent ; npa:derivationKind npa:byUrlPrefix }`. No authority check on the underlying derivation — the URL prefix is heuristic, the tag is the warning label.
+The `npa:DerivedSubSpaceLink` tag carries `npa:derivationKind npa:byUrlPrefix` so consumers that want to exclude derived links can `FILTER NOT EXISTS { ?tag npa:childSpace ?child ; npa:parentSpace ?parent ; npa:derivationKind npa:byUrlPrefix }`. 
+
+**Authority check (issue #296).** The link is derived only if the root definition of the child ref is signed with a key that the trust state approves for an admin of the parent ref. Anybody can publish a Space under any IRI, so the prefix alone links nothing: without the check a Space became a sub-space of any parent just by its IRI, the admins of the parent could not remove the link, and the queries behind sub-space lists do not look at the tag. An admin in common is not enough, because the publisher of the child chooses the admins that its root definition names. A Space that fails the check remains a Space in its own right, and an admin of each side can still declare the link. Three consequences:
+
+- The pass depends on the admin rows, so it runs after the admin tier. It has no load-number filter, so an admin grant that arrives after the child takes effect in the cycle in which it arrives.
+- When the signer stops being an admin of the parent, the derived link stays until the next full rebuild. The removal of an admin row is structural and flags that rebuild.
+- The check is per ref pair, and the IRI-valued convenience triples are written for every pair that passes. If somebody publishes their own root definition for the parent IRI and a child under it, the edge between the two IRIs exists for consumers that are not ref-scoped. Closing this needs a decision on which ref an IRI stands for.
 
 Fallback edges live **only in `npass:<…>`**, never in `npa:spacesGraph`. Each rebuild regenerates them; no separate cleanup path.
 

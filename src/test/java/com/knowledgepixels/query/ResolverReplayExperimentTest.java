@@ -622,6 +622,7 @@ class ResolverReplayExperimentTest {
         final List<String[]> attached = new ArrayList<>();          // ref, space, role, tier, pred, dir
         final Map<String, Integer> maxTier = new LinkedHashMap<>(); // ref + " " + agent -> tier index
         final List<String> nanopubs = new ArrayList<>();
+        final List<String> presetKinds = new ArrayList<>();
         Set<String> spaces() {
             Set<String> s = new TreeSet<>();
             for (String[] r : refs) s.add(r[1]);
@@ -664,6 +665,7 @@ class ResolverReplayExperimentTest {
                 + "{ ?rd gen:hasInverseProperty ?pred BIND('inv' AS ?dir) } UNION { ?rd gen:hasRegularProperty ?pred BIND('reg' AS ?dir) } } "
                 + "FILTER(?pred != gen:hasAdmin) } ORDER BY ?ref ?role ?pred"));
         for (String[] r : select(store, p + "SELECT DISTINCT ?np WHERE { GRAPH " + sg + " { ?row npa:viaNanopub ?np } } ORDER BY ?np")) f.nanopubs.add(r[0]);
+        for (String[] r : select(store, p + "SELECT DISTINCT ?kind WHERE { GRAPH " + sg + " { ?pd a npa:PresetDeclaration ; npa:presetKind ?kind } } ORDER BY ?kind")) f.presetKinds.add(r[0]);
         return f;
     }
 
@@ -751,6 +753,24 @@ class ResolverReplayExperimentTest {
             r.extraction.add(vf.createStatement(row, SpacesVocab.FOR_SPACE_REF, ref));
             r.extraction.add(vf.createStatement(row, SpacesVocab.HAS_ROOT_ADMIN, admin));
         }
+        /** A later definition of an existing ref, as a nanopub with gen:hasRootDefinition gives it. */
+        void laterDefinition(String ref, String key) {
+            Record r = record(key);
+            IRI row = SpacesVocab.forSpaceDefinition(code(r));
+            common(r, row, SpacesVocab.SPACE_DEFINITION, key, NOW);
+            r.extraction.add(vf.createStatement(row, SpacesVocab.FOR_SPACE_REF, vf.createIRI(ref)));
+        }
+        /** A version of an existing preset that bundles the given role, newer than every real version. */
+        void presetVersion(String kind, String role, String key) {
+            Record r = record(key);
+            IRI row = vf.createIRI(EXP + "presetDeclaration/" + code(r));
+            common(r, row, SpacesVocab.PRESET_DECLARATION, key, FUTURE);
+            r.extraction.add(vf.createStatement(row, SpacesVocab.PRESET_KIND, vf.createIRI(kind)));
+            r.extraction.add(vf.createStatement(row, SpacesVocab.OF_PRESET, vf.createIRI(kind)));
+            r.extraction.add(vf.createStatement(row, SpacesVocab.OF_PRESET, vf.createIRI(r.np.stringValue() + "/presetVersion")));
+            r.extraction.add(vf.createStatement(row, SpacesVocab.APPLIES_TO_INSTANCES_OF, GEN.SPACE));
+            r.extraction.add(vf.createStatement(row, SpacesVocab.PRESET_ROLE, vf.createIRI(role)));
+        }
         void invalidation(String target, String key) {
             Record r = record(key);
             r.admin.add(vf.createStatement(r.np, INVALIDATES, vf.createIRI(target)));
@@ -762,6 +782,7 @@ class ResolverReplayExperimentTest {
             "U01-outsider-self-admin", "U02-outsider-grants-admin", "U03-outsider-rival-root", "U04-outsider-grants-role",
             "U05-lower-tier-grants", "U06-outsider-revokes-all", "U07-lower-tier-revokes", "U08-outsider-attach-detach",
             "U09-outsider-alias-resource", "U10-outsider-invalidates", "U11-outsider-prefix-space",
+            "U12-outsider-later-definition", "U13-outsider-preset-version",
             "A01-root-grants-admin", "A02-root-revokes-admins", "A03-admin-grants-role", "A04-self-observer", "A05-self-leave",
             "L01-future-grant-vs-revocation-now", "L02-future-grant-vs-revocation-later", "L03-future-grant-granter-revoked");
 
@@ -836,6 +857,13 @@ class ResolverReplayExperimentTest {
             }
             case "U10" -> { for (String np : f.nanopubs) g.invalidation(np, MALLORY_KEY); }
             case "U11" -> { for (String s : f.spaces()) g.rootDefinition(s + "/experiment-squat", MALLORY, MALLORY_KEY); }
+            // A later definition for every ref, including those whose definitions are all retracted.
+            case "U12" -> { for (String[] r : f.refs) g.laterDefinition(r[0], MALLORY_KEY); }
+            // A newer version of every preset, with one role that the preset does not bundle.
+            case "U13" -> {
+                String anyRole = f.attached.isEmpty() ? null : f.attached.get(0)[2];
+                for (String k : f.presetKinds) if (anyRole != null) g.presetVersion(k, anyRole, MALLORY_KEY);
+            }
             case "A01" -> {
                 for (String[] r : f.governedRefs()) g.adminGrant(r[1], MALLORY, f.keyOf.get(f.keyedRootAdmin(r[0])), NOW);
             }
