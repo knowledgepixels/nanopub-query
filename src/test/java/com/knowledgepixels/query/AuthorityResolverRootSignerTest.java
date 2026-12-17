@@ -31,6 +31,7 @@ import com.knowledgepixels.query.vocabulary.SpacesVocab;
  * agent holds the role that goes with that power. A root definition that names its signer
  * gives the same state as before. A root definition under a key that is approved for nobody
  * seeds no admin at all, so that only an admin can ever retract a root definition that counts.
+ * A later definition keeps the ref alive only if a root admin signs it.
  */
 class AuthorityResolverRootSignerTest {
 
@@ -227,7 +228,78 @@ class AuthorityResolverRootSignerTest {
         assertFalse(admin(CAROL));
     }
 
+    @Test
+    void laterDefinitionByAnOutsider_doesNotKeepTheRefAlive() {
+        rootDefinition(PKH_B, ALICE);
+        laterDefinition("later", PKH_C);                      // Carol holds no role
+        invalidate(ex("np_retract"), NP_ROOT, PKH_B);         // Bob retracts the root definition
+        build();
+        assertFalse(admin(BOB), "an outsider cannot bring the ref back");
+        assertFalse(admin(ALICE));
+        assertFalse(ask("?ri a gen:RoleInstantiation ; npa:forSpaceRef <" + R1 + "> ."), "the ref has no role at all");
+    }
+
+    @Test
+    void laterDefinitionByAnAdminWhoIsNoRootAdmin_doesNotKeepTheRefAlive() {
+        rootDefinition(PKH_B, ALICE);
+        adminGrant("grantC", CAROL, PKH_B, OLD);              // Carol is an admin by a grant
+        laterDefinition("later", PKH_C);
+        invalidate(ex("np_retract"), NP_ROOT, PKH_B);
+        build();
+        assertFalse(admin(CAROL), "only root admins keep a ref alive, so the closure cannot hold itself up");
+        assertFalse(admin(BOB));
+    }
+
+    @Test
+    void laterDefinitionByANamedRootAdmin_keepsTheRefAlive() {
+        rootDefinition(PKH_B, ALICE);
+        laterDefinition("later", PKH_A);                      // Alice is named in the root definition
+        invalidate(ex("np_retract"), NP_ROOT, PKH_B);
+        build();
+        assertTrue(admin(BOB), "the signer stays a root admin while the ref is alive");
+    }
+
+    @Test
+    void laterDefinitionUnderAnotherKeyOfTheSigner_keepsTheRefAlive() {
+        account("acctB2", BOB, PKH_X);                        // a second approved key of Bob
+        rootDefinition(PKH_B, ALICE);
+        laterDefinition("later", PKH_X);
+        invalidate(ex("np_retract"), NP_ROOT, PKH_B);
+        build();
+        assertTrue(admin(BOB));
+    }
+
+    @Test
+    void outsiderDefinitionNextToALiveOne_changesNothing_alsoAfterItsRetraction() {
+        rootDefinition(PKH_B, ALICE);
+        build();
+        long before = c.size(STATE);
+        laterDefinition("later", PKH_C);
+        resetState();
+        build();
+        assertEquals(before, c.size(STATE), "a later definition by an outsider adds nothing");
+        invalidate(ex("np_retract_later"), ex("later_np"), PKH_C);
+        resetState();
+        build();
+        assertEquals(before, c.size(STATE), "and its retraction takes nothing away");
+    }
+
     // ---------------- helpers ----------------
+
+    /**
+     * A later definition of the ref, signed with {@code pkh}. It carries no admin rows of its
+     * own, so of the root admins only the signer of the root definition has a row once the
+     * root nanopub is invalidated.
+     */
+    private void laterDefinition(String name, Literal pkh) {
+        IRI def = ex(name);
+        IRI np = ex(name + "_np");
+        c.add(def, RDF.TYPE, SpacesVocab.SPACE_DEFINITION, SPACES);
+        c.add(def, SpacesVocab.FOR_SPACE_REF, R1, SPACES);
+        c.add(def, SpacesVocab.VIA_NANOPUB, np, SPACES);
+        c.add(def, SpacesVocab.PUBKEY_HASH, pkh, SPACES);
+        loadNum(np);
+    }
 
     /** Full-build order of the admin tier: marker, signer row, then the closure. */
     private void build() {

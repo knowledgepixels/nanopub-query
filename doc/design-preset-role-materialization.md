@@ -24,6 +24,12 @@ Scope: this document covers the **nanopub-query** work. The Nanodash side needs 
 >      a version-supersession limitation. Equivalent to the view "most-recent current head" rule in the
 >      common case; invalidation filtering drops superseded versions, and the timestamp tiebreak handles
 >      transient multi-head.
+>    - **Only versions under the key of the assigned version count.** The declaration that an assignment
+>      names is the one whose nanopub mints the named IRI (a version node, or the kind for its first
+>      version), and "latest live declaration of that kind" ranges only over declarations signed with that
+>      declaration's key. Anybody can publish a nanopub that declares itself a version of somebody else's
+>      preset, and without this condition such a version would replace the roles of every space that has
+>      the preset assigned. An admin who wants another signer's version assigns that version by name.
 
 ## 1. Context & goal
 

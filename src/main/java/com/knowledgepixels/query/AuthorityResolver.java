@@ -1587,7 +1587,7 @@ public final class AuthorityResolver {
                 SpacesVocab.SPACES_GRAPH,
                 lastProcessed,
                 invalidationFilter("np"),
-                spaceRefAliveFilter(),
+                spaceRefAliveFilter(graph),
                 NPA.GRAPH,
                 EPOCH_DT,
                 adminRevocationSuppressionFilter(graph));
@@ -1605,36 +1605,59 @@ public final class AuthorityResolver {
      * updated.
      *
      * <p>Expressed positively: the seed survives iff the space ref still has at least
-     * one non-invalidated {@link SpacesVocab#SPACE_DEFINITION}. A fully-retracted ref
+     * one non-invalidated {@link SpacesVocab#SPACE_DEFINITION} that counts (the root
+     * definition, or a later one by a root admin; {@link #liveCountingDefinitionBlock}). A fully-retracted ref
      * (every definition invalidated) has no live definition, so the {@code FILTER
      * EXISTS} fails and the seed correctly disappears. Anchored on the already-bound
      * {@code ?spaceRef}, so it's a targeted lookup over that ref's (few) definitions.
      */
-    private static String spaceRefAliveFilter() {
-        return """
-                FILTER EXISTS {
-                  GRAPH <%1$s> {
-                    ?liveDef a npa:SpaceDefinition ;
-                             npa:forSpaceRef ?spaceRef ;
-                             npa:viaNanopub  ?liveNp .
-                  }
-                  %2$s
-                }
-                """.formatted(SpacesVocab.SPACES_GRAPH, invalidationFilter("liveNp"));
+    private static String spaceRefAliveFilter(IRI graph) {
+        return "FILTER EXISTS {\n" + liveCountingDefinitionBlock(graph) + "}\n";
     }
 
-    /** The negation of {@link #spaceRefAliveFilter}: every definition of {@code ?spaceRef} is invalidated. */
-    private static String spaceRefDeadFilter() {
+    /** The negation of {@link #spaceRefAliveFilter}: no definition of {@code ?spaceRef} that counts is live. */
+    private static String spaceRefDeadFilter(IRI graph) {
+        return "FILTER NOT EXISTS {\n" + liveCountingDefinitionBlock(graph) + "}\n";
+    }
+
+    /**
+     * Matches a definition of {@code ?spaceRef} that is not invalidated and that counts for
+     * keeping the ref alive: the root definition itself, or a later definition signed with
+     * the key of the root definition or by a root admin of the ref (an agent the root
+     * definition names, or the agent of its key). Anybody can publish a later definition
+     * for any ref, so a definition by another agent keeps nothing alive. Otherwise an
+     * agent without a role could bring a ref back after its root admins retracted it, and
+     * could then end it again. Root admins follow from the root definition and the trust
+     * state alone, so this does not depend on the admin closure it gates.
+     */
+    private static String liveCountingDefinitionBlock(IRI graph) {
         return """
-                FILTER NOT EXISTS {
                   GRAPH <%1$s> {
                     ?liveDef a npa:SpaceDefinition ;
                              npa:forSpaceRef ?spaceRef ;
-                             npa:viaNanopub  ?liveNp .
+                             npa:viaNanopub  ?liveNp ;
+                             npa:pubkeyHash  ?livePkh .
+                    ?spaceRef npa:rootNanopub ?liveRootNp .
+                    ?liveRootDef a npa:SpaceDefinition ;
+                                 npa:forSpaceRef ?spaceRef ;
+                                 npa:viaNanopub  ?liveRootNp ;
+                                 npa:pubkeyHash  ?liveRootPkh .
                   }
                   %2$s
-                }
-                """.formatted(SpacesVocab.SPACES_GRAPH, invalidationFilter("liveNp"));
+                  FILTER (?livePkh = ?liveRootPkh
+                    || EXISTS {
+                      GRAPH <%3$s> {
+                        ?liveAcct a npa:AccountState ; npa:pubkey ?livePkh ; npa:agent ?liveSigner .
+                      }
+                      GRAPH <%1$s> { ?liveRootDef npa:hasRootAdmin ?liveSigner . }
+                    }
+                    || EXISTS {
+                      GRAPH <%3$s> {
+                        ?liveAcctA a npa:AccountState ; npa:pubkey ?livePkh ;     npa:agent ?liveSameAgent .
+                        ?liveAcctB a npa:AccountState ; npa:pubkey ?liveRootPkh ; npa:agent ?liveSameAgent .
+                      }
+                    })
+                """.formatted(SpacesVocab.SPACES_GRAPH, invalidationFilter("liveNp"), graph);
     }
 
     /**
@@ -1744,7 +1767,7 @@ public final class AuthorityResolver {
                 GEN.NAMESPACE,
                 graph,
                 SpacesVocab.SPACES_GRAPH,
-                spaceRefAliveFilter());
+                spaceRefAliveFilter(graph));
     }
 
     /**
@@ -1768,7 +1791,7 @@ public final class AuthorityResolver {
                     ?spaceRef npa:rootNanopub ?rootNp .
                   }
                   %3$s
-                """, graph, SpacesVocab.SPACES_GRAPH, spaceRefDeadFilter());
+                """, graph, SpacesVocab.SPACES_GRAPH, spaceRefDeadFilter(graph));
     }
 
     /** DELETE template for {@link #impliedRootAdminDeadRefCheckWhere}. Structural, like every admin-row removal. */
@@ -1963,17 +1986,27 @@ public final class AuthorityResolver {
                   GRAPH <%4$s> {
                     ?pdMap a npa:PresetDeclaration ;
                            npa:ofPreset   ?preset ;
-                           npa:presetKind ?kind .
+                           npa:presetKind ?kind ;
+                           npa:viaNanopub ?pdMapNp ;
+                           npa:pubkeyHash ?presetPkh .
+                    # The declaration that the assignment names is the one whose nanopub
+                    # mints the named IRI (a version node, or the kind for its first
+                    # version). Its key is the key of the preset: versions under any other
+                    # key are ignored below, because anybody can publish a nanopub that
+                    # declares itself a version of somebody else's preset.
+                    FILTER (STRSTARTS(STR(?preset), STR(?pdMapNp)))
                   }
-                  # 5a. Roles come from the LATEST live declaration of that kind, restricted to
-                  #     Space-targeted presets — so a superseded preset version's roles never leak
-                  #     (the per-view-kind latest-wins, ported to materialization).
+                  # 5a. Roles come from the LATEST live declaration of that kind under the key
+                  #     of the preset, restricted to Space-targeted presets — so a superseded
+                  #     preset version's roles never leak (the per-view-kind latest-wins, ported
+                  #     to materialization).
                   GRAPH <%4$s> {
                     ?pd a npa:PresetDeclaration ;
                         npa:presetKind           ?kind ;
                         npa:presetRole           ?role ;
                         npa:appliesToInstancesOf gen:Space ;
                         npa:viaNanopub           ?pdNp ;
+                        npa:pubkeyHash           ?presetPkh ;
                         <http://purl.org/dc/terms/created> ?pdCreated .
                   }
                   # 5b. Latest-declaration-per-kind: reject if a newer LIVE declaration of the
@@ -1982,6 +2015,7 @@ public final class AuthorityResolver {
                     GRAPH <%4$s> {
                       ?pdNewer a npa:PresetDeclaration ;
                                npa:presetKind ?kind ;
+                               npa:pubkeyHash ?presetPkh ;
                                npa:viaNanopub ?pdNpNewer ;
                                <http://purl.org/dc/terms/created> ?pdCreatedNewer .
                       FILTER (?pdCreatedNewer > ?pdCreated
@@ -2798,18 +2832,30 @@ public final class AuthorityResolver {
      * {@code npa:DerivedSubSpaceLink} tag carrying {@code npa:derivationKind
      * npa:byUrlPrefix} so consumers can hide derived edges.
      *
+     * <p>Authority (issue #296): the edge is derived only if the root definition of the
+     * child ref is signed with a key that the trust state approves for an admin of the
+     * parent ref. Anybody can publish a Space under any IRI, so without this check a
+     * Space became a sub-space of any parent just by its IRI, and the admins of the
+     * parent could not remove the link. A Space that fails the check remains a Space in
+     * its own right, and the link can still be declared with authority from both sides.
+     * The check is per ref pair. The IRI-valued convenience triples are emitted for every
+     * pair that passes, so a consumer that is not ref-scoped also sees the edge of a
+     * second parent ref whose admin signed the child.
+     *
      * <p>Per-child suppression: any validated {@code npa:SubSpaceDeclaration} on the
      * child in {@code npass:<…>} suppresses every fallback edge for that child.
      * Suppression checks the validated set (not raw extraction-graph declarations)
      * so an unapproved or in-flight Mode B declaration doesn't silently hide both
      * the URL-prefix fallback and the (still-invalid) explicit relation.
      *
-     * <p>Run order: must run after {@link #subSpaceAdmitUpdate} commits in the
-     * same cycle so the suppression check sees this cycle's freshly-validated
-     * declarations.
+     * <p>Run order: must run after the admin tier, whose rows the authority check reads,
+     * and after {@link #subSpaceAdmitUpdate} commits in the same cycle so the suppression
+     * check sees this cycle's freshly-validated declarations.
      *
      * <p>No load-number filter: the fallback depends on which Spaces exist (parent
-     * + child {@code SpaceRef}s), not on which were just added. Always full-scan;
+     * + child {@code SpaceRef}s) and on who is an admin of the parent, not on which
+     * records were just added. An admin grant that arrives after the child is therefore
+     * picked up in the cycle in which it arrives. Always full-scan;
      * the dedup {@code FILTER NOT EXISTS} on the tag IRI prevents re-insertion.
      *
      * <p>No invalidation handling: derived edges have no source nanopub. Two
@@ -2817,11 +2863,14 @@ public final class AuthorityResolver {
      * derived edges stay sticky until the next periodic rebuild (same policy as
      * admin-RI invalidation); (b) child loses last validated declaration → the
      * regular fallback pass on the next cycle re-engages, adds derived edges
-     * incrementally, no rebuild needed.
+     * incrementally, no rebuild needed; (c) the signer of the child's root definition
+     * stops being an admin of the parent → the removal of an admin row is structural
+     * and flags a rebuild, and the derived edge stays until that rebuild.
      */
     static String subSpacePrefixFallbackUpdate(IRI graph) {
         return """
                 PREFIX npa: <%1$s>
+                PREFIX gen: <%4$s>
                 INSERT { GRAPH <%2$s> {
                   ?childRef  npa:isSubSpaceOf ?parentRef .
                   ?parentRef npa:hasSubSpace  ?childRef  .
@@ -2851,7 +2900,30 @@ public final class AuthorityResolver {
                     # 2. Parent SpaceRef must exist for the same IRI as the prefix.
                     ?parentRef npa:spaceIri    ?parent .
                   }
-                  # 3. Suppress fallback for any child that has a validated declaration
+                  # 3. Authority (issue #296): the root definition of the child ref is signed
+                  #    with a key that is approved for an admin of the parent ref. Anybody
+                  #    can publish a Space under any IRI, so the prefix alone links nothing.
+                  #    An admin in common is not enough either, because the publisher of
+                  #    the child chooses the admins that its root definition names.
+                  GRAPH <%3$s> {
+                    ?childRef npa:rootNanopub ?childRootNp .
+                    ?childRootDef a npa:SpaceDefinition ;
+                                  npa:forSpaceRef ?childRef ;
+                                  npa:viaNanopub  ?childRootNp ;
+                                  npa:pubkeyHash  ?childRootPkh .
+                  }
+                  FILTER EXISTS {
+                    GRAPH <%2$s> {
+                      ?childSignerAcct a npa:AccountState ;
+                                       npa:pubkey ?childRootPkh ;
+                                       npa:agent  ?childSigner .
+                      ?parentAdminRI a gen:RoleInstantiation ;
+                                     npa:forSpaceRef     ?parentRef ;
+                                     npa:inverseProperty gen:hasAdmin ;
+                                     npa:forAgent        ?childSigner .
+                    }
+                  }
+                  # 3b. Suppress fallback for any child that has a validated declaration
                   #    in this state graph. Per-child IRI, all-or-nothing.
                   FILTER NOT EXISTS {
                     GRAPH <%2$s> {
@@ -2873,7 +2945,8 @@ public final class AuthorityResolver {
                 """.formatted(
                 NPA.NAMESPACE,
                 graph,
-                SpacesVocab.SPACES_GRAPH);
+                SpacesVocab.SPACES_GRAPH,
+                GEN.NAMESPACE);
     }
 
     /**
