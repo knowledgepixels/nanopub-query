@@ -1,3 +1,13 @@
+## [1.33.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.33.0...nanopub-query-1.33.1) (2026-12-17)
+
+### Bug Fixes
+
+* **spaces:** close three ways for an agent without a role to affect a space ([243a3ae](https://github.com/knowledgepixels/nanopub-query/commit/243a3aeb3ba2045da31e0283766b4c24656e2239)), closes [#296](https://github.com/knowledgepixels/nanopub-query/issues/296) [#296](https://github.com/knowledgepixels/nanopub-query/issues/296)
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([468c122](https://github.com/knowledgepixels/nanopub-query/commit/468c1222522e13af7a6c1e498308c1df541872fc))
+
 ## [1.33.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.32.0...nanopub-query-1.33.0) (2026-12-16)
 
 ### Features
