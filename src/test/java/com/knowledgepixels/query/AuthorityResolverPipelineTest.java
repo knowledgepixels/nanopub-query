@@ -1078,7 +1078,9 @@ class AuthorityResolverPipelineTest {
                       <%s> <%sspaceIri> <https://example.org/space1> .
                       <http://example.org/def1> a <%4$sSpaceDefinition> ;
                           <%4$sforSpaceRef> <%3$s> ;
+                          <%4$sviaNanopub> <http://example.org/npRoot> ;
                           <%4$shasRootAdmin> <https://example.org/revoker> .
+                      <%3$s> <%4$srootNanopub> <http://example.org/npRoot> .
                       <http://example.org/rev1> a <%sRoleRevocation> ;
                           <%sforSpace> <https://example.org/space1> ;
                           <%srevokedRole> <%sAdminRole> ;
@@ -1136,7 +1138,9 @@ class AuthorityResolverPipelineTest {
                       <%s> <%sspaceIri> <https://example.org/space1> .
                       <http://example.org/def1> a <%3$sSpaceDefinition> ;
                           <%3$sforSpaceRef> <%2$s> ;
+                          <%3$sviaNanopub> <http://example.org/npRoot> ;
                           <%3$shasRootAdmin> <https://example.org/revoker> .
+                      <%2$s> <%3$srootNanopub> <http://example.org/npRoot> .
                       <http://example.org/rev1> a <%sRoleRevocation> ;
                           <%sforSpace> <https://example.org/space1> ;
                           <%srevokedRole> <%sAdminRole> ;

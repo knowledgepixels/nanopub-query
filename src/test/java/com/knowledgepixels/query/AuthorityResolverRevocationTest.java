@@ -35,7 +35,7 @@ class AuthorityResolverRevocationTest {
             "npa:inverseProperty\\s+gen:hasAdmin\\s*;\\s*npa:forAgent\\s+\\?revAgent");
     /** Root-admin revoker arm: the revoking agent is named by the ref's root definition. */
     private static final Pattern ROOT_ADMIN_REVOKER_ARM = Pattern.compile(
-            "npa:forSpaceRef\\s+\\?spaceRef\\s*;\\s*npa:hasRootAdmin\\s+\\?revAgent");
+            "npa:forSpaceRef\\s+\\?spaceRef\\s*;\\s*npa:viaNanopub\\s+\\?revRootNp\\s*;\\s*npa:hasRootAdmin\\s+\\?revAgent");
     private static final Pattern SELF_REVOKER_ARM = Pattern.compile(
             "npa:pubkey\\s+\\?revPkh\\s*;\\s*npa:agent\\s+\\?agent");
 
