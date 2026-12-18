@@ -117,6 +117,9 @@ plus the `?ref npa:spaceIri ?space` indirection where the input is a bare IRI.
 ### `adminTierUpdate`
 
 - **Seed branch** — already ref-aware (`?def npa:forSpaceRef ?spaceRef ; npa:hasRootAdmin ?publisher`).
+  The definition must be the root definition of the ref (`?spaceRef npa:rootNanopub ?rootNp . ?def npa:viaNanopub ?rootNp`):
+  one nanopublication can define several Spaces, so a definition that is the root of another ref carries
+  `npa:hasRootAdmin` and may carry `npa:forSpaceRef` for this ref as well.
   Keep `?spaceRef npa:spaceIri ?space` to probe the IRI-keyed extraction graph, but carry
   `?spaceRef` into the INSERT. Insert `?ri ... npa:forSpace ?space ; npa:forSpaceRef ?spaceRef`.
 - **Closed-over branch** — recursion key flips from `?space` to `?spaceRef`

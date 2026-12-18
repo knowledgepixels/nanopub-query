@@ -1073,8 +1073,13 @@ public final class AuthorityResolver {
                   ?revAcct a npa:AccountState ; npa:pubkey ?revPkh ; npa:agent ?revAgent .
                 }
                 GRAPH <%2$s> {
+                  # Only the root definition of the ref names its root admins. A nanopublication
+                  # can define several Spaces, so a definition that is the root of another ref
+                  # carries npa:hasRootAdmin and npa:forSpaceRef for this ref as well.
+                  ?spaceRef npa:rootNanopub ?revRootNp .
                   ?revRootDef a npa:SpaceDefinition ;
                               npa:forSpaceRef  ?spaceRef ;
+                              npa:viaNanopub   ?revRootNp ;
                               npa:hasRootAdmin ?revAgent .
                 }""", graph, SpacesVocab.SPACES_GRAPH);
     }
@@ -1211,8 +1216,10 @@ public final class AuthorityResolver {
         return String.format("""
                 FILTER NOT EXISTS {
                   FILTER NOT EXISTS { GRAPH <%2$s> {
+                    ?spaceRef npa:rootNanopub ?exemptRootNp .
                     ?rootDef a npa:SpaceDefinition ;
                              npa:forSpaceRef  ?spaceRef ;
+                             npa:viaNanopub   ?exemptRootNp ;
                              npa:hasRootAdmin ?agent .
                   } }
                   # The signer of the root definition is a root admin too, and exempt.
@@ -1514,8 +1521,13 @@ public final class AuthorityResolver {
                     # continuation revision must keep the seed; only a fully-retracted
                     # ref drops it (issue #110).
                     GRAPH <%4$s> {
+                      # Only the root definition of the ref seeds its admins: a definition
+                      # that is the root of another ref also carries npa:hasRootAdmin, and
+                      # anybody can publish one that refers to this ref as well.
+                      ?spaceRef npa:rootNanopub ?seedRootNp .
                       ?def a npa:SpaceDefinition ;
                            npa:forSpaceRef  ?spaceRef ;
+                           npa:viaNanopub   ?seedRootNp ;
                            npa:hasRootAdmin ?publisher ;
                            npa:pubkeyHash   ?rootPkh .
                       ?spaceRef npa:spaceIri ?space .
@@ -3614,8 +3626,10 @@ public final class AuthorityResolver {
                          npa:viaNanopub      ?np .
                   }
                   FILTER NOT EXISTS { GRAPH <%2$s> {
+                    ?spaceRef npa:rootNanopub ?exemptRootNp .
                     ?rootDef a npa:SpaceDefinition ;
                              npa:forSpaceRef  ?spaceRef ;
+                             npa:viaNanopub   ?exemptRootNp ;
                              npa:hasRootAdmin ?agent .
                   } }
                   # The signer of the root definition is a root admin too, and exempt.

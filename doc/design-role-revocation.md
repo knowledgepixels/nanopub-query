@@ -136,7 +136,8 @@ both the admin inline filter and `adminRevocationCheckWhere` carry a nested guar
 ```sparql
 FILTER NOT EXISTS {
   GRAPH <spacesGraph> {
-    ?def a npa:SpaceDefinition ; npa:forSpaceRef ?spaceRef ; npa:hasRootAdmin ?agent .
+    ?spaceRef npa:rootNanopub ?rootNp .
+    ?def a npa:SpaceDefinition ; npa:forSpaceRef ?spaceRef ; npa:viaNanopub ?rootNp ; npa:hasRootAdmin ?agent .
   }
 }
 ```
