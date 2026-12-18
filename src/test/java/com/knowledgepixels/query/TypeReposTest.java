@@ -303,6 +303,9 @@ class TypeReposTest {
     @Test
     void noPacingBeforeTheInstanceServes() throws Exception {
         // Without the override the state decides, and a test instance is still launching.
+        // The status is shared by all tests of a run, so another test class may have left it
+        // at READY, depending on the order in which the classes run.
+        StatusController.get().resetForTest();
         TypeRepos.pacingOverride = null;
         TypeRepos.burstOverride = 0;
         Nanopub a = sign(alice, null, TYPE_A);
