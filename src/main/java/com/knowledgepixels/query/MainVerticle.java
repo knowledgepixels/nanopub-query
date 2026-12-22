@@ -247,8 +247,9 @@ public class MainVerticle extends AbstractVerticle {
         // are a suspected LMDB corruption trigger upstream (rdf4j#5960/#4806).
         int queryTimeoutSeconds = Utils.getEnvInt("RDF4J_QUERY_TIMEOUT_SECONDS", 60);
 
-        // Since evaluations outlive the edge timeout, repeated identical /api requests are
-        // capped so that a query that never finishes in time cannot occupy every core.
+        // Since evaluations outlive the edge timeout, /api requests are capped (identical
+        // ones, per query and per repository) so that queries that never finish in time
+        // cannot occupy every core or every reader slot of a repository.
         apiQueryGuard = ApiQueryGuard.fromEnvironment(queryTimeoutSeconds);
         vertx.setPeriodic(60_000, id -> apiQueryGuard.purge(System.currentTimeMillis()));
 
@@ -597,7 +598,8 @@ public class MainVerticle extends AbstractVerticle {
                                 "/rdf4j-server/repositories/" + grlcSpec.getRepoName(), queryTimeoutSeconds));
 
                         String guardKey = context.get("queryPath", String.class) + "?" + context.get("queryParams", String.class);
-                        ApiQueryGuard.Admission admission = apiQueryGuard.admit(guardKey, System.currentTimeMillis());
+                        ApiQueryGuard.Admission admission = apiQueryGuard.admit(guardKey,
+                                context.get("queryPath", String.class), grlcSpec.getRepoName(), System.currentTimeMillis());
                         if (admission instanceof ApiQueryGuard.Refused refused) {
                             logger.info("Refused API request {}: {}", guardKey, refused.reason());
                             return Future.succeededFuture(context.request()

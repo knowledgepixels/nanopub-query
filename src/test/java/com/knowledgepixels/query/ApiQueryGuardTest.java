@@ -128,4 +128,142 @@ class ApiQueryGuardTest {
         assertEquals(50, assertInstanceOf(ApiQueryGuard.Refused.class, g0.admit(Q, 10_000)).retryAfterSeconds());
     }
 
+    // The wider limits, as on 2026-12-22: one query, many different parameter values.
+
+    private static final String PV = "RAsdgRZ1Mj7fkgUH8WJbf5tlLakWkl8BMQtR0ISFS9LtE/list-part-view-displays";
+
+    // At most 3 evaluations per query and 5 per repository; identical requests as above.
+    private final ApiQueryGuard wide = new ApiQueryGuard(2, 3, 5, 5_000, 60_000, 120_000);
+
+    private ApiQueryGuard.Admitted admitWide(String query, String params, String repo, long now) {
+        return assertInstanceOf(ApiQueryGuard.Admitted.class, wide.admit(query + "?" + params, query, repo, now));
+    }
+
+    private ApiQueryGuard.Refused refuseWide(String query, String params, String repo, long now) {
+        return assertInstanceOf(ApiQueryGuard.Refused.class, wide.admit(query + "?" + params, query, repo, now));
+    }
+
+    @Test
+    void capsRequestsInFlightPerQuery() {
+        admitWide(PV, "partid=a", "full", 0);
+        admitWide(PV, "partid=b", "full", 0);
+        ApiQueryGuard.Admitted c = admitWide(PV, "partid=c", "full", 0);
+        ApiQueryGuard.Refused r = refuseWide(PV, "partid=d", "full", 100);
+        assertTrue(r.reason().contains("3 requests for this query"));
+        assertEquals(5, r.retryAfterSeconds());
+        // Another query on the same repository is not affected.
+        admitWide("RAother/q", "", "full", 100);
+        // A request that completes frees its place at once.
+        wide.release(c, true, 2_000);
+        admitWide(PV, "partid=d", "full", 2_000);
+    }
+
+    @Test
+    void slowFailuresCountPerQueryUntilRdf4jMustHaveStopped() {
+        ApiQueryGuard.Admitted a = admitWide(PV, "partid=a", "full", 0);
+        ApiQueryGuard.Admitted b = admitWide(PV, "partid=b", "full", 1_000);
+        ApiQueryGuard.Admitted c = admitWide(PV, "partid=c", "full", 2_000);
+        // The edge gives up on all three after 10 s; RDF4J goes on evaluating them.
+        wide.release(a, false, 10_000);
+        wide.release(b, false, 11_000);
+        wide.release(c, false, 12_000);
+        ApiQueryGuard.Refused r = refuseWide(PV, "partid=d", "full", 12_000);
+        assertTrue(r.reason().contains("3 requests for this query"));
+        assertEquals(5, r.retryAfterSeconds());
+        // Close to the end of the first evaluation, the wait is what is left of it.
+        assertEquals(2, refuseWide(PV, "partid=d", "full", 58_500).retryAfterSeconds());
+        // At start + 60 s the first one has stopped, and one more may run.
+        admitWide(PV, "partid=d", "full", 60_000);
+        refuseWide(PV, "partid=e", "full", 60_500);
+    }
+
+    @Test
+    void quickFailuresAndCompletedRequestsDoNotCountPerQuery() {
+        for (int i = 0; i < 10; i++) {
+            ApiQueryGuard.Admitted a = admitWide(PV, "partid=" + i, "full", i * 100);
+            // A racing client cancels after 2 s, or the query completes after 8 s.
+            wide.release(a, i % 2 == 0, i * 100 + (i % 2 == 0 ? 8_000 : 2_000));
+        }
+        admitWide(PV, "partid=x", "full", 9_000);
+    }
+
+    @Test
+    void capsEvaluationsPerRepository() {
+        ApiQueryGuard.Admitted first = null;
+        for (int i = 0; i < 5; i++) {
+            ApiQueryGuard.Admitted a = admitWide("RAquery" + i + "/q", "", "full", 0);
+            if (first == null) {
+                first = a;
+            }
+        }
+        ApiQueryGuard.Refused r = refuseWide("RAquery5/q", "", "full", 100);
+        assertTrue(r.reason().contains("5 requests on the repository full"));
+        // Other repositories have their own count.
+        admitWide("RAquery5/q", "", "meta", 100);
+        // A slow failure keeps its place on the repository, too.
+        wide.release(first, false, 10_000);
+        refuseWide("RAquery5/q", "", "full", 10_000);
+        admitWide("RAquery5/q", "", "full", 60_000);
+    }
+
+    @Test
+    void identicalRulesStillComeFirst() {
+        admitWide(PV, "partid=a", "full", 0);
+        admitWide(PV, "partid=a", "full", 0);
+        ApiQueryGuard.Refused r = refuseWide(PV, "partid=a", "full", 100);
+        assertTrue(r.reason().contains("2 identical requests"));
+        // The refused request took no place: one more with other parameters may run.
+        admitWide(PV, "partid=b", "full", 100);
+        refuseWide(PV, "partid=c", "full", 100);
+    }
+
+    @Test
+    void unreleasedRequestsStopCountingPerQueryAndRepository() {
+        admitWide(PV, "partid=a", "full", 0);
+        admitWide(PV, "partid=b", "full", 0);
+        ApiQueryGuard.Admitted c = admitWide(PV, "partid=c", "full", 0);
+        refuseWide(PV, "partid=d", "full", 119_999);
+        admitWide(PV, "partid=d", "full", 120_000);
+        // A late release of a request that stopped counting changes nothing.
+        wide.release(c, false, 121_000);
+        admitWide(PV, "partid=e", "full", 121_000);
+        admitWide(PV, "partid=f", "full", 121_000);
+        refuseWide(PV, "partid=g", "full", 121_000);
+    }
+
+    @Test
+    void purgeDropsIdleQueriesAndRepositories() {
+        ApiQueryGuard.Admitted a = admitWide(PV, "partid=a", "full", 0);
+        ApiQueryGuard.Admitted b = admitWide("RAother/q", "", "meta", 0);
+        assertEquals(4, wide.trackedGroups());
+        wide.release(a, false, 10_000);
+        wide.release(b, true, 10_000);
+        wide.purge(30_000);
+        assertEquals(2, wide.trackedGroups());   // PV and full: RDF4J may still be evaluating
+        wide.purge(60_000);
+        assertEquals(0, wide.trackedGroups());
+    }
+
+    @Test
+    void withoutQueryAndRepoOnlyTheIdenticalRulesApply() {
+        for (int i = 0; i < 20; i++) {
+            assertInstanceOf(ApiQueryGuard.Admitted.class, wide.admit(PV + "?partid=" + i, 0));
+        }
+        assertEquals(0, wide.trackedGroups());
+    }
+
+    @Test
+    void fromEnvironmentCapsQueriesAndRepositories() {
+        ApiQueryGuard g = ApiQueryGuard.fromEnvironment(60);
+        for (int i = 0; i < 16; i++) {
+            assertInstanceOf(ApiQueryGuard.Admitted.class, g.admit(PV + "?partid=" + i, PV, "full", 0));
+        }
+        assertInstanceOf(ApiQueryGuard.Refused.class, g.admit(PV + "?partid=x", PV, "full", 0));
+        for (int i = 0; i < 48; i++) {
+            assertInstanceOf(ApiQueryGuard.Admitted.class, g.admit("RAq" + i + "/q?", "RAq" + i + "/q", "full", 0));
+        }
+        ApiQueryGuard.Refused r = assertInstanceOf(ApiQueryGuard.Refused.class, g.admit("RAq48/q?", "RAq48/q", "full", 0));
+        assertTrue(r.reason().contains("64 requests on the repository full"));
+    }
+
 }
