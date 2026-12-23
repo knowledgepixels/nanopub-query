@@ -1,3 +1,34 @@
+## [1.34.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.33.1...nanopub-query-1.34.0) (2026-12-23)
+
+### Features
+
+* **api:** cap evaluations per query and per repository ([b101ec4](https://github.com/knowledgepixels/nanopub-query/commit/b101ec4e752ff07ddb1e4e74f8f49d9ccfb07973))
+
+### Dependency updates
+
+* **core-deps:** update dependency io.micrometer:micrometer-registry-prometheus to v1.17.4 ([a6e96f7](https://github.com/knowledgepixels/nanopub-query/commit/a6e96f78f44f2d3b67e9f738168c4f011249bcbb))
+* **core-deps:** update dependency org.eclipse.rdf4j:rdf4j-bom to v5.3.3 ([54075e2](https://github.com/knowledgepixels/nanopub-query/commit/54075e2c0860060ae9c5a83a949d2d876ca35551))
+* **core-deps:** update dependency org.nanopub:nanopub to v1.104.0 ([415fd1d](https://github.com/knowledgepixels/nanopub-query/commit/415fd1da4751e42e5905afe6e429f3d6ef2e8789))
+* **deps:** update vertx.version to v5.2.5 ([ac1fd36](https://github.com/knowledgepixels/nanopub-query/commit/ac1fd36a1c5802290b5a5d5b340b8620e73e4c25))
+
+### Bug Fixes
+
+* **spaces:** take root admins only from the root definition of a space ref ([bc012cd](https://github.com/knowledgepixels/nanopub-query/commit/bc012cd1718649ee0d3198552d18f69bccc62e7e))
+
+### Tests
+
+* make a TypeRepos test independent of the order of the test classes ([565ae24](https://github.com/knowledgepixels/nanopub-query/commit/565ae2402bea55ef2ce3537de5d81141be3ca277))
+
+### Build and continuous integration
+
+* **deps:** update dependency com.google.cloud.tools:jib-maven-plugin to v3.5.4 ([7c28663](https://github.com/knowledgepixels/nanopub-query/commit/7c28663f3bd9e0c7774e855c9082cf62a5496d9f))
+* **deps:** update dependency node to v24.24.0 ([fc2716a](https://github.com/knowledgepixels/nanopub-query/commit/fc2716abdf88ead67013b8a53f23ce0ba8b4969c))
+* **deps:** update dependency node to v26 ([3a46c7e](https://github.com/knowledgepixels/nanopub-query/commit/3a46c7e19ea1598e246bae7af064908d5f7f9bbb))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([c45a2a3](https://github.com/knowledgepixels/nanopub-query/commit/c45a2a3989777affca107b3784c93946b7d9b3d2))
+
 ## [1.33.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.33.0...nanopub-query-1.33.1) (2026-12-17)
 
 ### Bug Fixes
