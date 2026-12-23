@@ -86,6 +86,27 @@ cores; the readers it kept open also stopped RDF4J from writing the `last30d` re
 Refused requests get a 503 with `Retry-After` at once, which costs RDF4J nothing; Nanodash races all instances and
 takes another one's answer. Requests that complete are never affected. The limits apply per instance.
 
+## API requests per query and per repository
+
+Identical requests are not the only way to pile up evaluations. On 2026-12-22 one query (`list-part-view-displays`) was
+requested with about 400 different parameter values. Under load each of them passed the edge's 10 s, was retried by
+Nanodash, and was sent to every instance; RDF4J kept about 120 evaluations of it running on each host for hours. That
+is right at the 128 concurrent readers an LMDB store allows per repository in our RDF4J build: one host's RDF4J
+restarted into that traffic and locked up, with every request thread waiting on the `full` repository.
+
+`ApiQueryGuard` therefore also counts the evaluations that RDF4J is or may still be busy with: `/api` requests in
+flight, plus requests that ended without a complete response after at least `NANOPUB_QUERY_SLOW_FAILURE_SECONDS`, until
+their start plus `RDF4J_QUERY_TIMEOUT_SECONDS`.
+
+- `NANOPUB_QUERY_MAX_PER_QUERY_IN_FLIGHT` (default 16; 0 = no limit): for one query, whatever its parameters. A query
+  that keeps failing slowly is held to this many evaluations and leaves the rest of the host to other queries.
+- `NANOPUB_QUERY_MAX_PER_REPO_IN_FLIGHT` (default 64; 0 = no limit): on one repository, whatever the query. Half the
+  128 readers, so that direct `/repo` requests, `SERVICE` calls and the loaders keep theirs.
+
+Refused requests get the same 503 with `Retry-After`. In normal operation a host has 10 to 20 `/api` requests in
+flight, almost all of them done within a second, so neither limit is reached. Direct `/repo` requests are not counted:
+on our hosts nginx sends them to RDF4J without passing through the app.
+
 ## Fetching socket timeout
 
 `NANOPUB_QUERY_FETCHING_SOCKET_TIMEOUT` (default 30000 ms) is the client-side socket timeout for the app's own reads

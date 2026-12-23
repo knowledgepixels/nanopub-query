@@ -31,6 +31,12 @@ services:
       # must have stopped evaluating it (0 = never) (rationale: #identical-api-requests).
       - NANOPUB_QUERY_MAX_IDENTICAL_IN_FLIGHT=${NANOPUB_QUERY_MAX_IDENTICAL_IN_FLIGHT:-3}
       - NANOPUB_QUERY_SLOW_FAILURE_SECONDS=${NANOPUB_QUERY_SLOW_FAILURE_SECONDS:-5}
+      # How many /api evaluations RDF4J may be busy with at once for one query (any
+      # parameters) and on one repository (any query); 0 = no limit. Counts requests in
+      # flight and slow failures that RDF4J may still be evaluating
+      # (rationale: #api-requests-per-query-and-per-repository).
+      - NANOPUB_QUERY_MAX_PER_QUERY_IN_FLIGHT=${NANOPUB_QUERY_MAX_PER_QUERY_IN_FLIGHT:-16}
+      - NANOPUB_QUERY_MAX_PER_REPO_IN_FLIGHT=${NANOPUB_QUERY_MAX_PER_REPO_IN_FLIGHT:-64}
       # Socket timeout (ms) for the app's own reads from RDF4J; keep in step with
       # the default in Utils.getHttpRequestConfig (rationale: #fetching-socket-timeout).
       - NANOPUB_QUERY_FETCHING_SOCKET_TIMEOUT=${NANOPUB_QUERY_FETCHING_SOCKET_TIMEOUT:-30000}
