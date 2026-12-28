@@ -629,6 +629,8 @@ public class MainVerticle extends AbstractVerticle {
                                 .putHeader("Content-Type", "text/plain")
                                 .setBody(Body.body(Buffer.buffer("Unexpected error: " + ex.getMessage()))));
                     }
+                    // The request is now a query for RDF4J: send it there.
+                    return ProxyInterceptor.super.handleProxyRequest(context);
                 }
                 // Anything else under /api is not an API call and is not passed on. This proxy's
                 // origin is RDF4J's Tomcat as a whole, not one repository, and Tomcat does not
