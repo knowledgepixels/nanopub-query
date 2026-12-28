@@ -52,6 +52,18 @@ public class GrlcSpec {
 
     private static final ConcurrentHashMap<String, Nanopub> nanopubCache = new ConcurrentHashMap<>();
 
+    // Far above the number of query nanopublications in use. Any nanopublication can be
+    // asked for under /api/<artifact code>/..., and each one found is kept, so without a
+    // limit the cache grows with every code a client tries.
+    private static final int NANOPUB_CACHE_MAX_SIZE = 10000;
+
+    private static Nanopub getCachedNanopub(String artifactCode) {
+        if (nanopubCache.size() >= NANOPUB_CACHE_MAX_SIZE) {
+            nanopubCache.clear();
+        }
+        return nanopubCache.computeIfAbsent(artifactCode, GetNanopub::get);
+    }
+
     /**
      * Exception for invalid grlc specifications.
      */
@@ -131,13 +143,13 @@ public class GrlcSpec {
                 throw new InvalidGrlcSpecException("Failed to parse nanopub from 'nanopub' parameter", ex);
             }
         } else {
-            np = nanopubCache.computeIfAbsent(parsedArtifactCode, GetNanopub::get);
+            np = getCachedNanopub(parsedArtifactCode);
         }
         // TODO rename "api-version" to "_api_version" for consistency
         if (parameters.get("api-version") != null && parameters.get("api-version").equals("latest")) {
             String latestUri = getLatestVersionIdLocally(np.getUri().stringValue());
             if (!latestUri.equals(np.getUri().stringValue())) {
-                np = nanopubCache.computeIfAbsent(TrustyUriUtils.getArtifactCode(latestUri), GetNanopub::get);
+                np = getCachedNanopub(TrustyUriUtils.getArtifactCode(latestUri));
             }
             parsedArtifactCode = TrustyUriUtils.getArtifactCode(np.getUri().stringValue());
         }
@@ -330,12 +342,41 @@ public class GrlcSpec {
             params.put(name, new ArrayList<>(parameters.getAll(name)));
         }
         logger.info("Expanding grlc query with parameters: {}", parameters);
+        // A value for an IRI placeholder is put between angle brackets as it is. One that
+        // contains ">" would end the IRI there, and the rest of the value would be read as
+        // part of the query.
+        for (String placeholder : template.getPlaceholdersList()) {
+            if (!QueryTemplate.isIriPlaceholder(placeholder)) continue;
+            List<String> values = params.get(QueryTemplate.getParamName(placeholder));
+            if (values == null) continue;
+            for (String value : values) {
+                if (!isValidIriValue(value)) {
+                    throw new InvalidGrlcSpecException("Not a valid IRI for parameter '"
+                            + QueryTemplate.getParamName(placeholder) + "'");
+                }
+            }
+        }
         try {
             String expanded = template.expandQuery(params);
             return expanded.replace(NANOPUB_QUERY_REPO_URL, nanopubQueryInternalUrl + "repo/");
         } catch (IllegalArgumentException ex) {
             throw new InvalidGrlcSpecException(ex.getMessage(), ex);
         }
+    }
+
+    /**
+     * Checks that a string can stand between the angle brackets of a SPARQL IRI. The
+     * characters refused are the ones the SPARQL grammar excludes there (IRIREF).
+     *
+     * @param s the string
+     * @return true if the string contains none of them
+     */
+    public static boolean isValidIriValue(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || "<>\"{}|^`\\".indexOf(c) >= 0) return false;
+        }
+        return true;
     }
 
     /**

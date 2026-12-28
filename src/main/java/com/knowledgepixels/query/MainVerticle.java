@@ -630,7 +630,15 @@ public class MainVerticle extends AbstractVerticle {
                                 .setBody(Body.body(Buffer.buffer("Unexpected error: " + ex.getMessage()))));
                     }
                 }
-                return ProxyInterceptor.super.handleProxyRequest(context);
+                // Anything else under /api is not an API call and is not passed on. This proxy's
+                // origin is RDF4J's Tomcat as a whole, not one repository, and Tomcat does not
+                // read every path the way this router does, so only what the pattern above
+                // has recognised goes there.
+                return Future.succeededFuture(context.request()
+                        .response()
+                        .setStatusCode(404)
+                        .putHeader("Content-Type", "text/plain")
+                        .setBody(Body.body(Buffer.buffer("Not found"))));
             }
 
             @Override

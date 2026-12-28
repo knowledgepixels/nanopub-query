@@ -202,6 +202,39 @@ class GrlcSpecTest {
     }
 
     @Test
+    void isValidIriValue() {
+        assertTrue(GrlcSpec.isValidIriValue("https://example.org/a%20b?x=1&y=2#frag"));
+        assertTrue(GrlcSpec.isValidIriValue("https://example.org/é/日本"));
+        assertTrue(GrlcSpec.isValidIriValue("urn:uuid:6e8bc430-9c3a-11d9-9669-0800200c9a66"));
+        for (String bad : new String[]{"https://example.org/a> ?p ?o . ?s <https://example.org/b", "a b", "a\nb", "a\tb",
+                "<", ">", "\"", "{", "}", "|", "^", "`", "\\", "a\u0000"}) {
+            assertFalse(GrlcSpec.isValidIriValue(bad), bad);
+        }
+    }
+
+    @Test
+    void expandQueryRefusesIriValueThatEndsTheIri() throws Exception {
+        java.io.File ferSearch = new java.io.File(getClass().getResource("/openapi/fer_search.trig").toURI());
+        Nanopub np = new NanopubImpl(ferSearch);
+        try (MockedStatic<GetNanopub> mockedGetNanopub = mockStatic(GetNanopub.class)) {
+            mockedGetNanopub.when(() -> GetNanopub.get(any())).thenReturn(np);
+            String url = BASE_URI + "RALYGDDqaxlCSDqvtX2QCNnO59f7_haWraFz0rFfZdYtc/fer_search";
+
+            MultiMap good = MultiMap.caseInsensitiveMultiMap();
+            good.add("query", "search text");
+            good.add("type", "https://example.org/Type");
+            String expanded = new GrlcSpec(url, good).expandQuery();
+            assertTrue(expanded.contains("<https://example.org/Type>"), expanded);
+
+            MultiMap bad = MultiMap.caseInsensitiveMultiMap();
+            bad.add("query", "search text");
+            bad.add("type", "https://example.org/a> ?p ?o . ?s <https://example.org/b");
+            GrlcSpec spec = new GrlcSpec(url, bad);
+            assertThrows(InvalidGrlcSpecException.class, spec::expandQuery);
+        }
+    }
+
+    @Test
     void serializeLiteral() {
         String literal = "Example Literal";
         assertEquals("\"Example Literal\"", GrlcSpec.serializeLiteral(literal));
