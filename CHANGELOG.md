@@ -1,3 +1,13 @@
+## [1.34.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.1...nanopub-query-1.34.2) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** forward recognised API calls to RDF4J again ([9d40c65](https://github.com/knowledgepixels/nanopub-query/commit/9d40c658ee6f8b7892be0d2975aa82b55a34d4e9))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([7de6b9c](https://github.com/knowledgepixels/nanopub-query/commit/7de6b9c0973de179dfae6d55ff0154243afd91cc))
+
 ## [1.34.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.0...nanopub-query-1.34.1) (2026-12-28)
 
 ### Bug Fixes
