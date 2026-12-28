@@ -65,6 +65,16 @@ class UtilsTest {
     }
 
     @Test
+    void escapeHtml() {
+        assertEquals("plain text", Utils.escapeHtml("plain text"));
+        assertEquals("&lt;script&gt;alert(1)&lt;/script&gt;", Utils.escapeHtml("<script>alert(1)</script>"));
+        assertEquals("a &amp; b", Utils.escapeHtml("a & b"));
+        assertEquals("&quot; onmouseover=&quot;x", Utils.escapeHtml("\" onmouseover=\"x"));
+        assertEquals("&#39; onmouseover=&#39;x", Utils.escapeHtml("' onmouseover='x"));
+        assertEquals("", Utils.escapeHtml(""));
+    }
+
+    @Test
     void getObjectForPattern() {
         RepositoryConnection mockConnection = mock(RepositoryConnection.class);
         TupleQuery mockQuery = mock(TupleQuery.class);

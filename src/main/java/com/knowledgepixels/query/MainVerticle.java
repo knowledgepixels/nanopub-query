@@ -427,7 +427,8 @@ public class MainVerticle extends AbstractVerticle {
                     if (hashObj == null) {
                         label = "";
                     } else {
-                        label = " (" + Utils.getShortPubkeyName(hashObj.stringValue()) + ")";
+                        // From a published nanopublication, so escaped:
+                        label = " (" + Utils.escapeHtml(Utils.getShortPubkeyName(hashObj.stringValue())) + ")";
                     }
                     s = s.replaceFirst("^([a-zA-Z0-9-]+)_([a-zA-Z0-9-_]+)$", "$1/$2");
                     repos += "<li><code><a href=\"/page/" + s + "\">" + s + "</a>" + label + "</code></li>";
@@ -464,7 +465,8 @@ public class MainVerticle extends AbstractVerticle {
                     if (hashObj == null) {
                         label = "";
                     } else {
-                        label = " (" + hashObj.stringValue() + ")";
+                        // From a published nanopublication, so escaped:
+                        label = " (" + Utils.escapeHtml(hashObj.stringValue()) + ")";
                     }
                     s = s.replaceFirst("^([a-zA-Z0-9-]+)_([a-zA-Z0-9-_]+)$", "$1/$2");
                     repos += "<li><code><a href=\"/page/" + s + "\">" + s + "</a>" + label + "</code></li>";

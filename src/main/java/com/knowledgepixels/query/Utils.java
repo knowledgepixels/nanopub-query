@@ -120,6 +120,28 @@ public class Utils {
     }
 
     /**
+     * Escapes a string for use in HTML text and attribute values.
+     *
+     * @param s the string
+     * @return the escaped string
+     */
+    public static String escapeHtml(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&' -> out.append("&amp;");
+                case '<' -> out.append("&lt;");
+                case '>' -> out.append("&gt;");
+                case '"' -> out.append("&quot;");
+                case '\'' -> out.append("&#39;");
+                default -> out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
      * Executes a query on the given connection to return the first objects matching the input.
      *
      * @param conn  The repository connection
