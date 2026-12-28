@@ -1,3 +1,16 @@
+## [1.34.1](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.0...nanopub-query-1.34.1) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** pass on only recognised API calls and check IRI values ([2e44389](https://github.com/knowledgepixels/nanopub-query/commit/2e4438904a08e47d30dcf064176c3da6dab2eb39))
+* **nginx:** let only SPARQL queries through /repo ([b1b6585](https://github.com/knowledgepixels/nanopub-query/commit/b1b65854f69e1f735d90cb5b4764901a253ca4be))
+* **pages:** escape the labels in the pubkeys and types lists ([9548f27](https://github.com/knowledgepixels/nanopub-query/commit/9548f27078159e1ec058e6f42f79a6e5debc1028))
+
+### General maintenance
+
+* **scripts:** add triple store benchmark scripts ([#304](https://github.com/knowledgepixels/nanopub-query/issues/304)) ([cc8beb7](https://github.com/knowledgepixels/nanopub-query/commit/cc8beb74bd6034dad6b0691c1cb6d164e46c5fdd))
+* setting next snapshot version [skip ci] ([cf784c4](https://github.com/knowledgepixels/nanopub-query/commit/cf784c4ad1e8c9fe37b4d85c0d4235a9fb8226dc))
+
 ## [1.34.0](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.33.1...nanopub-query-1.34.0) (2026-12-23)
 
 ### Features
