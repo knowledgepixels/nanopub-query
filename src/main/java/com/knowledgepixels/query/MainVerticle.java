@@ -427,7 +427,8 @@ public class MainVerticle extends AbstractVerticle {
                     if (hashObj == null) {
                         label = "";
                     } else {
-                        label = " (" + Utils.getShortPubkeyName(hashObj.stringValue()) + ")";
+                        // From a published nanopublication, so escaped:
+                        label = " (" + Utils.escapeHtml(Utils.getShortPubkeyName(hashObj.stringValue())) + ")";
                     }
                     s = s.replaceFirst("^([a-zA-Z0-9-]+)_([a-zA-Z0-9-_]+)$", "$1/$2");
                     repos += "<li><code><a href=\"/page/" + s + "\">" + s + "</a>" + label + "</code></li>";
@@ -464,7 +465,8 @@ public class MainVerticle extends AbstractVerticle {
                     if (hashObj == null) {
                         label = "";
                     } else {
-                        label = " (" + hashObj.stringValue() + ")";
+                        // From a published nanopublication, so escaped:
+                        label = " (" + Utils.escapeHtml(hashObj.stringValue()) + ")";
                     }
                     s = s.replaceFirst("^([a-zA-Z0-9-]+)_([a-zA-Z0-9-_]+)$", "$1/$2");
                     repos += "<li><code><a href=\"/page/" + s + "\">" + s + "</a>" + label + "</code></li>";
@@ -628,7 +630,15 @@ public class MainVerticle extends AbstractVerticle {
                                 .setBody(Body.body(Buffer.buffer("Unexpected error: " + ex.getMessage()))));
                     }
                 }
-                return ProxyInterceptor.super.handleProxyRequest(context);
+                // Anything else under /api is not an API call and is not passed on. This proxy's
+                // origin is RDF4J's Tomcat as a whole, not one repository, and Tomcat does not
+                // read every path the way this router does, so only what the pattern above
+                // has recognised goes there.
+                return Future.succeededFuture(context.request()
+                        .response()
+                        .setStatusCode(404)
+                        .putHeader("Content-Type", "text/plain")
+                        .setBody(Body.body(Buffer.buffer("Not found"))));
             }
 
             @Override
