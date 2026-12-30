@@ -1,3 +1,15 @@
+## [1.34.4](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.3...nanopub-query-1.34.4) (2026-12-30)
+
+### Bug Fixes
+
+* **api:** bring inline queries and SERVICE clauses under the query limits ([9e36102](https://github.com/knowledgepixels/nanopub-query/commit/9e3610298418dc8e0517ea71cc67eacbe4ea3957))
+* **cors:** let pages from other origins read the status headers ([96b727b](https://github.com/knowledgepixels/nanopub-query/commit/96b727b52a8e485db431e21e0dc2256a51eddf81))
+* **repo:** limit the queries sent to a repository directly ([77fdb22](https://github.com/knowledgepixels/nanopub-query/commit/77fdb227f42dfab69277db50c68358c40daa19b8))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([a72cbdf](https://github.com/knowledgepixels/nanopub-query/commit/a72cbdfe672857f68c0f2155c31c532d9161b82e))
+
 ## [1.34.3](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.2...nanopub-query-1.34.3) (2026-12-30)
 
 ### Bug Fixes
