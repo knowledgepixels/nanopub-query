@@ -27,6 +27,7 @@ class ApiProxyInterceptor implements ProxyInterceptor {
     private static final Logger logger = LoggerFactory.getLogger(MainVerticle.class);
 
     private final ApiQueryGuard apiQueryGuard;
+    private final DirectQueryGuard directQueryGuard;
     private final int queryTimeoutSeconds;
     private final BiConsumer<HttpServerResponse, ApiQueryGuard.Admitted> releaseWhenDone;
 
@@ -37,6 +38,20 @@ class ApiProxyInterceptor implements ProxyInterceptor {
      */
     ApiProxyInterceptor(ApiQueryGuard apiQueryGuard, int queryTimeoutSeconds,
                         BiConsumer<HttpServerResponse, ApiQueryGuard.Admitted> releaseWhenDone) {
+        this(apiQueryGuard, null, queryTimeoutSeconds, releaseWhenDone);
+    }
+
+    /**
+     * @param apiQueryGuard       decides whether a call of a published query may start
+     * @param directQueryGuard    decides whether a query that comes inside the request may
+     *                            start, and how many SERVICE clauses any query may have; null
+     *                            for no such limits
+     * @param queryTimeoutSeconds the evaluation limit passed on to RDF4J; 0 for none
+     * @param releaseWhenDone     tells the first guard when an admitted call has ended
+     */
+    ApiProxyInterceptor(ApiQueryGuard apiQueryGuard, DirectQueryGuard directQueryGuard, int queryTimeoutSeconds,
+                        BiConsumer<HttpServerResponse, ApiQueryGuard.Admitted> releaseWhenDone) {
+        this.directQueryGuard = directQueryGuard;
         this.apiQueryGuard = apiQueryGuard;
         this.queryTimeoutSeconds = queryTimeoutSeconds;
         this.releaseWhenDone = releaseWhenDone;
@@ -68,7 +83,8 @@ class ApiProxyInterceptor implements ProxyInterceptor {
 
                 // Variant 1:
                 req.putHeader("Content-Type", "application/sparql-query");
-                req.setBody(Body.body(Buffer.buffer(grlcSpec.expandQuery())));
+                final String sparql = grlcSpec.expandQuery();
+                req.setBody(Body.body(Buffer.buffer(sparql)));
                 // Variant 2:
                 //req.putHeader("Content-Type", "application/x-www-form-urlencoded");
                 //req.setBody(Body.body(Buffer.buffer("query=" + URLEncoder.encode(grlcSpec.getExpandedQueryContent(), Charsets.UTF_8))));
@@ -77,6 +93,32 @@ class ApiProxyInterceptor implements ProxyInterceptor {
                         "/rdf4j-server/repositories/" + grlcSpec.getRepoName(), queryTimeoutSeconds));
 
                 String guardKey = context.get("queryPath", String.class) + "?" + context.get("queryParams", String.class);
+                if (directQueryGuard != null) {
+                    // Counted in the query as published, so that no parameter value adds to it.
+                    int clauses = RepoProxyInterceptor.countServiceClauses(grlcSpec.getQueryContent());
+                    String inline = req.proxiedRequest().params().get("_nanopub_trig");
+                    if (inline != null && !inline.isEmpty()) {
+                        // The query comes inside the request. Its caller wrote it and chose the
+                        // name it is called by, so it is counted as a query that is sent to a
+                        // repository directly, and not by that name.
+                        DirectQueryGuard.Admission direct = directQueryGuard.admit(grlcSpec.getRepoName(), sparql,
+                                clauses, System.currentTimeMillis());
+                        if (direct instanceof DirectQueryGuard.Refused refused) {
+                            logger.info("Refused API request with its own query {}: {}",
+                                    context.get("queryPath", String.class), refused.reason());
+                            return Future.succeededFuture(refusal(context, refused));
+                        }
+                        directQueryGuard.releaseWhenDone(req.proxiedRequest().response(),
+                                (DirectQueryGuard.Admitted) direct);
+                        logger.info("Forwarding apix request to /rdf4j-server/repositories/{}", grlcSpec.getRepoName());
+                        return ProxyInterceptor.super.handleProxyRequest(context);
+                    }
+                    DirectQueryGuard.Refused tooMany = directQueryGuard.tooManyServiceClauses(clauses);
+                    if (tooMany != null) {
+                        logger.info("Refused API request {}: {}", guardKey, tooMany.reason());
+                        return Future.succeededFuture(refusal(context, tooMany));
+                    }
+                }
                 ApiQueryGuard.Admission admission = apiQueryGuard.admit(guardKey,
                         context.get("queryPath", String.class), grlcSpec.getRepoName(), System.currentTimeMillis());
                 if (admission instanceof ApiQueryGuard.Refused refused) {
@@ -118,6 +160,19 @@ class ApiProxyInterceptor implements ProxyInterceptor {
                 .setStatusCode(404)
                 .putHeader("Content-Type", "text/plain")
                 .setBody(Body.body(Buffer.buffer("Not found"))));
+    }
+
+    private static ProxyResponse refusal(ProxyContext context, DirectQueryGuard.Refused refused) {
+        ProxyResponse response = context.request().response()
+                .setStatusCode(refused.status())
+                .putHeader("Content-Type", "text/plain");
+        if (refused.status() == 400) {
+            return response.setBody(Body.body(Buffer.buffer("Bad request: " + refused.reason() + ".")));
+        }
+        return response
+                .putHeader("Retry-After", String.valueOf(refused.retryAfterSeconds()))
+                .setBody(Body.body(Buffer.buffer("Query not started: " + refused.reason()
+                        + ". Try again in " + refused.retryAfterSeconds() + " s.")));
     }
 
     @Override

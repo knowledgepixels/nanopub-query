@@ -37,9 +37,10 @@ services:
       # (rationale: #api-requests-per-query-and-per-repository).
       - NANOPUB_QUERY_MAX_PER_QUERY_IN_FLIGHT=${NANOPUB_QUERY_MAX_PER_QUERY_IN_FLIGHT:-16}
       - NANOPUB_QUERY_MAX_PER_REPO_IN_FLIGHT=${NANOPUB_QUERY_MAX_PER_REPO_IN_FLIGHT:-64}
-      # The same for the queries that are sent to a repository directly (/repo): how many
-      # evaluations RDF4J may be busy with at once, and how many SERVICE clauses these may
-      # have between them; 0 = no limit
+      # The same for the queries that callers send as text, to a repository directly (/repo)
+      # or inside an /api request: how many evaluations RDF4J may be busy with at once, and
+      # how many SERVICE clauses these may have between them; 0 = no limit. The second is
+      # also the most that one query may have, a published one included
       # (rationale: #queries-sent-to-a-repository-directly).
       - NANOPUB_QUERY_MAX_DIRECT_IN_FLIGHT=${NANOPUB_QUERY_MAX_DIRECT_IN_FLIGHT:-16}
       - NANOPUB_QUERY_MAX_DIRECT_SERVICE_CLAUSES=${NANOPUB_QUERY_MAX_DIRECT_SERVICE_CLAUSES:-40}

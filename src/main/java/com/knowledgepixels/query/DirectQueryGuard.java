@@ -1,23 +1,27 @@
 package com.knowledgepixels.query;
 
 import com.google.common.hash.Hashing;
+import io.vertx.core.http.HttpServerResponse;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.ToIntFunction;
 
 /**
- * Stops the queries that are sent to a repository directly, under {@code /repo}, from piling
- * up evaluations in RDF4J, as {@link ApiQueryGuard} does for {@code /api} requests.
+ * Stops the queries that callers send as text from piling up evaluations in RDF4J, as
+ * {@link ApiQueryGuard} does for the {@code /api} requests that name a published query.
+ * These are the queries sent to a repository directly, under {@code /repo}, and those sent
+ * to {@code /api} inside the request, as a query nanopublication that is not published.
  * <p>
  * The reason is the same: the public edge gives up on a request after 10 s, but RDF4J keeps
  * evaluating it until {@code RDF4J_QUERY_TIMEOUT_SECONDS}. A caller that sends queries which
  * do not finish in time, and sends the next one as soon as the edge has dropped the last,
  * has six times as many evaluations running as it has connections.
  * <p>
- * A query sent to a repository directly has no name, so the limits differ from those for
- * {@code /api}. Three apply, each to the evaluations that are running <em>or may still be
+ * Such a query has no name that could be relied on, so the limits differ from those for
+ * published queries. Three apply, each to the evaluations that are running <em>or may still be
  * running</em> in RDF4J: requests in flight, plus requests that ended without a complete
  * response after at least {@code slowFailureMillis}, until their start plus
  * {@code evaluationLimitMillis}:
@@ -172,19 +176,18 @@ class DirectQueryGuard {
      */
     synchronized Admission admit(String repo, String query, int clauses, long now) {
         if (maxServiceClauses > 0 && clauses > maxServiceClauses) {
-            return new Refused(400, "the query has " + clauses + " SERVICE clauses, and a query that is sent to a"
-                    + " repository directly may have at most " + maxServiceClauses, 0);
+            return tooManyServiceClauses(clauses);
         }
         int running = evaluations.load(now, staleAfterMillis);
         if (maxInFlight > 0 && running >= maxInFlight) {
             return new Refused(503, "the database is or may still be evaluating " + running
-                    + (running == 1 ? " query that was" : " queries that were") + " sent to a repository directly",
+                    + (running == 1 ? " query that was" : " queries that were") + " sent as text",
                     retryAfter(evaluations, now));
         }
         if (maxServiceClauses > 0 && clauses > 0) {
             int held = serviceClauses.load(now, staleAfterMillis);
             if (held + clauses > maxServiceClauses) {
-                return new Refused(503, "the queries that were sent to a repository directly and that the database"
+                return new Refused(503, "the queries that were sent as text and that the database"
                         + " is or may still be evaluating have " + held + " SERVICE clauses, this one has " + clauses
                         + ", and " + maxServiceClauses + " may run at a time", retryAfter(serviceClauses, now));
             }
@@ -200,6 +203,43 @@ class DirectQueryGuard {
             serviceClauses.inFlight.add(admitted);
         }
         return admitted;
+    }
+
+    /**
+     * The limit on the SERVICE clauses of one query, which holds for published queries too:
+     * more of them than may run at a time can never be evaluated together.
+     *
+     * @param clauses how many SERVICE clauses a query has
+     * @return the refusal if that is more than a query may have, or null
+     */
+    Refused tooManyServiceClauses(int clauses) {
+        if (maxServiceClauses <= 0 || clauses <= maxServiceClauses) {
+            return null;
+        }
+        return new Refused(400, "the query has " + clauses + " SERVICE clauses, and at most " + maxServiceClauses
+                + " are accepted", 0);
+    }
+
+    /**
+     * Releases an admitted query once its response has ended or its connection has closed,
+     * whichever comes first. A closed connection counts as not completed: the caller
+     * (typically the edge, after 10 s) gave up, and RDF4J may still be evaluating the query.
+     *
+     * @param response the response to the caller
+     * @param admitted the admission of the query
+     */
+    void releaseWhenDone(HttpServerResponse response, Admitted admitted) {
+        AtomicBoolean released = new AtomicBoolean(false);
+        response.endHandler(v -> {
+            if (released.compareAndSet(false, true)) {
+                release(admitted, response.getStatusCode() < 500, System.currentTimeMillis());
+            }
+        });
+        response.closeHandler(v -> {
+            if (released.compareAndSet(false, true)) {
+                release(admitted, false, System.currentTimeMillis());
+            }
+        });
     }
 
     /**

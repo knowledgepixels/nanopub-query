@@ -130,6 +130,16 @@ name, so the limits differ from those for `/api`:
 
 Refused queries get a 503 with `Retry-After`. The limits apply per instance.
 
+Two kinds of `/api` requests come under these limits as well:
+
+- **A query that comes inside the request** (`_nanopub_trig`, which Nanodash uses to try out a query before it is
+  published) is counted as a query sent to a repository directly, and not by the limits for `/api`. Its sender wrote
+  it, and also chose the name it is called by: that name only has to be the one the nanopublication in the request
+  gives itself. So the limits per query and for identical requests, which go by that name, would not hold it.
+- **A published query** is counted by its name, as before, but may have no more `SERVICE` clauses than
+  `NANOPUB_QUERY_MAX_DIRECT_SERVICE_CLAUSES` either, and gets a 400 if it has. The clauses are counted in the query as
+  published, so no parameter value adds to them.
+
 RDF4J's own requests for the `SERVICE` clauses of a query arrive on the same route. They belong to an evaluation that
 is counted already, or to an `/api` request, and are not counted again. The app recognizes them by where they come
 from: an address of `RDF4J_PROXY_HOST`, looked up again every ten seconds, and no `X-Forwarded-For` header, which a

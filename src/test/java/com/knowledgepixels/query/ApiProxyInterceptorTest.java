@@ -4,6 +4,7 @@ import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServer;
+import io.vertx.core.http.HttpServerOptions;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.proxy.handler.ProxyHandler;
 import io.vertx.httpproxy.HttpProxy;
@@ -20,16 +21,24 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -92,13 +101,44 @@ class ApiProxyInterceptorTest {
      * Starts the proxy as MainVerticle sets it up: GET requests under /api, with the stub as origin.
      */
     private void startProxy(ApiQueryGuard guard) throws Exception {
+        startProxy(guard, null);
+    }
+
+    private void startProxy(ApiQueryGuard guard, DirectQueryGuard directGuard) throws Exception {
         HttpProxy proxy = HttpProxy.reverseProxy(vertx.createHttpClient());
         proxy.origin(origin.actualPort(), "localhost");
-        proxy.addInterceptor(new ApiProxyInterceptor(guard, 60, (response, admitted) -> released.add(admitted)));
+        proxy.addInterceptor(new ApiProxyInterceptor(guard, directGuard, 60,
+                (response, admitted) -> released.add(admitted)));
         Router router = Router.router(vertx);
         router.route().handler(MainVerticle.corsHandler());
         router.route(HttpMethod.GET, "/api/*").handler(ProxyHandler.create(proxy));
-        front = await(vertx.createHttpServer().requestHandler(router).listen(0, "localhost"));
+        // A request that has its query inside is long; MainVerticle allows as much.
+        front = await(vertx.createHttpServer(new HttpServerOptions().setMaxInitialLineLength(65536))
+                .requestHandler(router).listen(0, "localhost"));
+    }
+
+    /** A guard that allows 2 identical requests, 4 evaluations and that many SERVICE clauses. */
+    private static DirectQueryGuard directGuard(int maxServiceClauses) {
+        return new DirectQueryGuard(2, 4, maxServiceClauses, 5_000, 60_000, 120_000);
+    }
+
+    /** How many SERVICE clauses the test query has. */
+    private static int serviceClauses() throws Exception {
+        int clauses = RepoProxyInterceptor.countServiceClauses(
+                new GrlcSpec(API_CALL, MultiMap.caseInsensitiveMultiMap()).getQueryContent());
+        assertTrue(clauses > 0, "The test query is expected to have SERVICE clauses");
+        return clauses;
+    }
+
+    /**
+     * The test query as a caller sends it inside the request. The name it is called by has
+     * to be the one the nanopublication in the request gives itself, and nothing else is
+     * checked about it, so the caller chooses it.
+     */
+    private String inlineCall(String artifactCode) throws Exception {
+        String trig = Files.readString(new File(getClass().getResource("/openapi/fer_search.trig").toURI()).toPath());
+        return "/api/" + artifactCode + "/fer_search.csv" + PARAMS + "&_nanopub_trig="
+                + Base64.getUrlEncoder().encodeToString(trig.replace(ARTIFACT_CODE, artifactCode).getBytes(UTF_8));
     }
 
     private static ApiQueryGuard guardWithoutLimits() {
@@ -214,6 +254,93 @@ class ApiProxyInterceptorTest {
         assertTrue(response.body().contains("too many evaluations of this query"), response.body());
         assertTrue(received.isEmpty(), received.toString());
         assertTrue(released.isEmpty());
+    }
+
+    // ---- SERVICE clauses of a published query ----
+
+    @Test
+    void publishedQueryWithMoreServiceClausesThanMayRunIsABadRequest() throws Exception {
+        int clauses = serviceClauses();
+        startProxy(guardWithoutLimits(), directGuard(clauses - 1));
+
+        HttpResponse<String> response = get(API_CALL + ".csv" + PARAMS);
+
+        assertEquals(400, response.statusCode());
+        assertTrue(response.body().startsWith("Bad request: the query has " + clauses + " SERVICE clauses"),
+                response.body());
+        assertTrue(response.headers().firstValue("Retry-After").isEmpty());
+        assertTrue(received.isEmpty(), received.toString());
+        assertTrue(released.isEmpty());
+    }
+
+    @Test
+    void publishedQueryIsCountedByItsNameAndNotAsOneSentAsText() throws Exception {
+        DirectQueryGuard direct = spy(directGuard(serviceClauses()));
+        startProxy(guardWithoutLimits(), direct);
+
+        // Parameter values do not add to the count, whatever they say.
+        assertEquals(200, get(API_CALL + ".csv?query=" + "service%20".repeat(50)
+                + "&type=https%3A%2F%2Fexample.org%2FType").statusCode());
+
+        assertEquals(1, received.size());
+        assertEquals(1, released.size());
+        verify(direct, never()).admit(anyString(), anyString(), anyInt(), anyLong());
+    }
+
+    // ---- a query that comes inside the request ----
+
+    @Test
+    void queryInsideTheRequestIsCountedAsOneSentAsText() throws Exception {
+        int clauses = serviceClauses();
+        DirectQueryGuard direct = spy(directGuard(clauses));
+        ApiQueryGuard byName = spy(guardWithoutLimits());
+        startProxy(byName, direct);
+
+        // A name that no published query has: it says nothing about the query.
+        HttpResponse<String> response = get(inlineCall("RA" + "x".repeat(43)));
+
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals(ORIGIN_ANSWER, response.body());
+        assertEquals(1, received.size());
+        assertTrue(received.get(0).uri().startsWith("/rdf4j-server/repositories/text"), received.get(0).uri());
+        assertTrue(received.get(0).body().contains("search text"), received.get(0).body());
+        verify(direct).admit(eq("text"), eq(received.get(0).body()), eq(clauses), anyLong());
+        verify(byName, never()).admit(anyString(), anyString(), anyString(), anyLong());
+        assertTrue(released.isEmpty());
+        // Answered, so it no longer counts.
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (direct.evaluations(System.currentTimeMillis()) > 0) {
+            assertTrue(System.currentTimeMillis() < deadline, "The answered query still counts");
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    void queryInsideTheRequestThatTheGuardRefusesIsNotSentOn() throws Exception {
+        DirectQueryGuard direct = mock(DirectQueryGuard.class);
+        when(direct.admit(anyString(), anyString(), anyInt(), anyLong()))
+                .thenReturn(new DirectQueryGuard.Refused(503, "too many queries in evaluation", 7));
+        startProxy(guardWithoutLimits(), direct);
+
+        HttpResponse<String> response = get(inlineCall(ARTIFACT_CODE));
+
+        assertEquals(503, response.statusCode());
+        assertEquals("7", response.headers().firstValue("Retry-After").orElse(null));
+        assertTrue(response.body().contains("too many queries in evaluation"), response.body());
+        assertTrue(received.isEmpty(), received.toString());
+        assertTrue(released.isEmpty());
+    }
+
+    @Test
+    void queryInsideTheRequestWithTooManyServiceClausesIsABadRequest() throws Exception {
+        int clauses = serviceClauses();
+        startProxy(guardWithoutLimits(), directGuard(clauses - 1));
+
+        HttpResponse<String> response = get(inlineCall(ARTIFACT_CODE));
+
+        assertEquals(400, response.statusCode());
+        assertTrue(response.body().contains(clauses + " SERVICE clauses"), response.body());
+        assertTrue(received.isEmpty(), received.toString());
     }
 
 }
