@@ -25,7 +25,8 @@ localhost-only as well; see [monitoring](../monitoring/README.md).
 
 ## RDF4J version
 
-The default is `nanopub/rdf4j-workbench:6.0.0-lmdbpool4`: rdf4j 6.0.0 with the LMDB sail jar replaced by a build of
+The default is `nanopub/rdf4j-workbench:6.0.0-lmdbpool4-curl`, which is `6.0.0-lmdbpool4` with curl added (see
+[below](#rdf4j-on-a-network-of-its-own)). lmdbpool4 is rdf4j 6.0.0 with the LMDB sail jar replaced by a build of
 eclipse-rdf4j/rdf4j#5974 cherry-picked onto the 6.0.0 tag (`8142e783` pooled read transactions, `f493d19` the #6022
 `nextId` fix), so every other component is the released 6.0.0. Neither official release is safe for this workload:
 
@@ -57,8 +58,8 @@ and let the query app re-ingest everything from the Registry (a fresh admin repo
 counter 0). The 6.x image also changed the tomcat uid (101 -> 100); `init.sh` re-chowns the mounted volumes at
 startup. The 5.3.x client library in the query app stays compatible (REST protocol 12).
 
-The RDF4J container starts as root so that `init.sh` can install curl (missing from the image since 5.3.1-tomcat, but
-required by the healthcheck) and re-chown the volumes. `init.sh` drops to the tomcat user before launching the JVM.
+The RDF4J container starts as root so that `init.sh` can re-chown the volumes. `init.sh` drops to the tomcat user
+before launching the JVM.
 
 ## Query timeout
 
@@ -144,6 +145,27 @@ compete with external clients for the reverse proxy's connection limits (issue #
 
 The RDF4J container gets the same variable for the healthcheck's federation probe (see [below](#healthcheck)), so the
 probe tests the real federation route. Set it explicitly empty to disable the probe.
+
+## RDF4J on a network of its own
+
+RDF4J evaluates the `SERVICE` clauses of a query itself: it sends an HTTP request to the address the clause names. The
+only address it needs for that is the query app's `/repo` route, which the app puts in place of the canonical
+`https://w3id.org/np/l/nanopub-query-1.1/repo/` address (see [above](#internal-url-for-federated-queries)). So the
+RDF4J container is on the `rdf4j-backend` network only, together with the query app, and that network has no address
+translation for outgoing connections (`enable_ip_masquerade: "false"`). From inside it, RDF4J reaches the query app
+and nothing beyond the host: not the internet, and not the other containers of the host, which are on other networks.
+
+What follows from that:
+
+- **Queries have to use the canonical address in `SERVICE` clauses.** A query that names a query instance by its
+  public host name no longer runs. Of the published queries, the only ones that did so were updated or are obsolete.
+- **`internal: true` is not an option.** It would be the stricter setting, but such a network cannot publish a port,
+  and the reverse proxy reaches RDF4J on `127.0.0.1:8081`.
+- **The query app needs its default route on the other network** (`gw_priority` on `default`), or it loses its way to
+  the registry. That setting needs Docker Engine 28 or later.
+- **The image has to contain curl.** The healthcheck needs it, the RDF4J images have none, and `init.sh` can no
+  longer install it at start, so it refuses to start without it. `rdf4j-curl.Dockerfile` adds curl to an RDF4J image
+  and changes nothing else; build and publish it once per base image.
 
 ## Shutdown order and grace periods
 
