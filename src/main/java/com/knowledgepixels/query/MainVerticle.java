@@ -254,11 +254,27 @@ public class MainVerticle extends AbstractVerticle {
         // ones, per query and per repository) so that queries that never finish in time
         // cannot occupy every core or every reader slot of a repository.
         apiQueryGuard = ApiQueryGuard.fromEnvironment(queryTimeoutSeconds);
-        vertx.setPeriodic(60_000, id -> apiQueryGuard.purge(System.currentTimeMillis()));
+        // The same goes for the queries that callers send to a repository directly. RDF4J's
+        // own requests for SERVICE clauses arrive on the same route and are not counted, so
+        // its addresses are looked up, and again every few seconds: a container that is
+        // created anew may get another one.
+        DirectQueryGuard directQueryGuard = DirectQueryGuard.fromEnvironment(queryTimeoutSeconds);
+        vertx.setPeriodic(60_000, id -> {
+            apiQueryGuard.purge(System.currentTimeMillis());
+            directQueryGuard.purge(System.currentTimeMillis());
+        });
+        OriginAddresses rdf4jAddresses = new OriginAddresses(proxy);
+        Runnable lookUpRdf4j = () -> vertx.<Void>executeBlocking(() -> {
+            rdf4jAddresses.refresh();
+            return null;
+        });
+        lookUpRdf4j.run();
+        vertx.setPeriodic(10_000, id -> lookUpRdf4j.run());
 
-        // Chooses the repository, lets only queries through and makes SERVICE clauses that
-        // name this instance run on it (see RepoProxyInterceptor).
-        rdf4jProxy.addInterceptor(RepoProxyInterceptor.forThisInstance(queryTimeoutSeconds));
+        // Chooses the repository, lets only queries through, makes SERVICE clauses that
+        // name this instance run on it, and limits the evaluations (see RepoProxyInterceptor).
+        rdf4jProxy.addInterceptor(RepoProxyInterceptor.forThisInstance(queryTimeoutSeconds, directQueryGuard,
+                rdf4jAddresses::sent));
         // ----------
 
         proxyRouter.route(HttpMethod.GET, "/repo").handler(req -> handleRedirect(req, "/repo"));

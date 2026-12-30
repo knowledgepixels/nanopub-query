@@ -106,8 +106,38 @@ their start plus `RDF4J_QUERY_TIMEOUT_SECONDS`.
   128 readers, so that direct `/repo` requests, `SERVICE` calls and the loaders keep theirs.
 
 Refused requests get the same 503 with `Retry-After`. In normal operation a host has 10 to 20 `/api` requests in
-flight, almost all of them done within a second, so neither limit is reached. Direct `/repo` requests are not counted;
-the reverse proxy limits them, per client.
+flight, almost all of them done within a second, so neither limit is reached. Queries sent to a repository directly
+are counted separately (see [below](#queries-sent-to-a-repository-directly)).
+
+## Queries sent to a repository directly
+
+A query sent to `/repo/<name>` outlives the edge timeout in the same way. The reverse proxy limits the connections of
+one client, but each of them is free again after 10 s while its evaluation runs on: a client that keeps sending queries
+which never finish in time has six times as many evaluations running as it has connections. `DirectQueryGuard`
+therefore counts these queries as well, again as the evaluations that RDF4J is or may still be busy with. They have no
+name, so the limits differ from those for `/api`:
+
+- **Identical requests** (same repository, same query text): `NANOPUB_QUERY_MAX_IDENTICAL_IN_FLIGHT` and
+  `NANOPUB_QUERY_SLOW_FAILURE_SECONDS`, as for `/api`.
+- `NANOPUB_QUERY_MAX_DIRECT_IN_FLIGHT` (default 16; 0 = no limit): all of them together, whatever the repository. This
+  is what keeps cores and readers for the `/api` requests. A host normally has a handful in flight.
+- `NANOPUB_QUERY_MAX_DIRECT_SERVICE_CLAUSES` (default 40; 0 = no limit): the `SERVICE` clauses of all of them together.
+  A `SERVICE` clause that runs on this instance holds a connection of RDF4J's federation pool while it is evaluated,
+  and `/api` queries share that pool (see [below](#federation-connection-pool-and-tomcat-threads)), so the default is a
+  third of `RDF4J_MAX_CONN_PER_ROUTE`. A query with more clauses than this by itself is answered with 400. The clauses
+  are counted without parsing the query, so the word in a comment or a string counts too. The published queries have at
+  most 24.
+
+Refused queries get a 503 with `Retry-After`. The limits apply per instance.
+
+RDF4J's own requests for the `SERVICE` clauses of a query arrive on the same route. They belong to an evaluation that
+is counted already, or to an `/api` request, and are not counted again. The app recognizes them by where they come
+from: an address of `RDF4J_PROXY_HOST`, looked up again every ten seconds, and no `X-Forwarded-For` header, which a
+reverse proxy adds to what it passes on. Where RDF4J and the callers share an address and no reverse proxy is in
+between, as on a developer's machine, nothing is counted.
+
+A caller can make the evaluation limit of its query shorter with a `timeout` parameter in the address, and never
+longer: the app passes on the smaller of the two.
 
 ## Fetching socket timeout
 

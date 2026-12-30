@@ -4,6 +4,8 @@ import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.streams.ReadStream;
 import io.vertx.httpproxy.Body;
 import io.vertx.httpproxy.ProxyContext;
@@ -20,15 +22,20 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Turns a request under /repo into a SPARQL query on one RDF4J repository, on the proxy
  * whose origin is RDF4J's Tomcat.
  *
- * <p>Three things happen here, on top of passing the request on:
+ * <p>Five things happen here, on top of passing the request on:
  * <ul>
  *   <li>Only the two forms {@code /repo/<name>} and {@code /repo/<kind>/<id>} are sent on,
  *       as the repositories {@code <name>} and {@code <kind>_<id>}. The origin is Tomcat as
@@ -39,6 +46,12 @@ import java.util.stream.Collectors;
  *       instance-independent one and, if configured, its own public one) are replaced by
  *       the in-cluster address, as {@link GrlcSpec} does for /api queries. A federated
  *       query then runs on this instance, and RDF4J needs no route to anywhere else.</li>
+ *   <li>The evaluation limit of this instance is passed on to RDF4J. A caller may ask for
+ *       a shorter one with a {@code timeout} parameter in the address, and never gets a
+ *       longer one.</li>
+ *   <li>Queries are counted by a {@link DirectQueryGuard}, which refuses them when too
+ *       many are in evaluation. RDF4J's own requests for the SERVICE clauses of a query,
+ *       which arrive here too, are not counted.</li>
  * </ul>
  */
 class RepoProxyInterceptor implements ProxyInterceptor {
@@ -60,9 +73,23 @@ class RepoProxyInterceptor implements ProxyInterceptor {
     private static final String QUERY_TYPE = "application/sparql-query";
     private static final String UPDATE_TYPE = "application/sparql-update";
 
+    /**
+     * The keyword SERVICE, as far as it can be told without parsing the query. A variable,
+     * a prefixed name or an IRI that contains the word is not one; the word in a comment
+     * or in a string is taken for one, which errs on the side of counting too many.
+     */
+    private static final Pattern SERVICE_KEYWORD = Pattern.compile("(?i)(?<![\\w?$:/#-])service(?![\\w:-])");
+
+    /** A codepoint escape, which SPARQL allows anywhere in a query, keywords included. */
+    private static final Pattern CODEPOINT_ESCAPE = Pattern.compile("\\\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))");
+
+    private static final Logger logger = LoggerFactory.getLogger(RepoProxyInterceptor.class);
+
     private final int queryTimeoutSeconds;
     private final String internalRepoUrl;
     private final Pattern servicePattern;
+    private final DirectQueryGuard guard;
+    private final Predicate<HttpServerRequest> sentByOrigin;
 
     /**
      * @param queryTimeoutSeconds the evaluation limit passed on to RDF4J; 0 for none
@@ -70,6 +97,21 @@ class RepoProxyInterceptor implements ProxyInterceptor {
      * @param localRepoUrls       the addresses that stand for this instance, each ending in {@code /repo/}
      */
     RepoProxyInterceptor(int queryTimeoutSeconds, String internalRepoUrl, Set<String> localRepoUrls) {
+        this(queryTimeoutSeconds, internalRepoUrl, localRepoUrls, null, request -> false);
+    }
+
+    /**
+     * @param queryTimeoutSeconds the evaluation limit passed on to RDF4J; 0 for none
+     * @param internalRepoUrl     the in-cluster address of the repositories, ending in {@code /repo/}
+     * @param localRepoUrls       the addresses that stand for this instance, each ending in {@code /repo/}
+     * @param guard               counts and limits the queries; null for no limits
+     * @param sentByOrigin        tells RDF4J's own requests for SERVICE clauses, which the guard
+     *                            does not count, from all others
+     */
+    RepoProxyInterceptor(int queryTimeoutSeconds, String internalRepoUrl, Set<String> localRepoUrls,
+                         DirectQueryGuard guard, Predicate<HttpServerRequest> sentByOrigin) {
+        this.guard = guard;
+        this.sentByOrigin = sentByOrigin;
         this.queryTimeoutSeconds = queryTimeoutSeconds;
         this.internalRepoUrl = internalRepoUrl;
         String alternatives = localRepoUrls.stream()
@@ -86,8 +128,11 @@ class RepoProxyInterceptor implements ProxyInterceptor {
      * address from {@code NANOPUB_QUERY_URL} are both taken to mean this instance.
      *
      * @param queryTimeoutSeconds the evaluation limit passed on to RDF4J; 0 for none
+     * @param guard               counts and limits the queries; null for no limits
+     * @param sentByOrigin        tells RDF4J's own requests for SERVICE clauses from all others
      */
-    static RepoProxyInterceptor forThisInstance(int queryTimeoutSeconds) {
+    static RepoProxyInterceptor forThisInstance(int queryTimeoutSeconds, DirectQueryGuard guard,
+                                                Predicate<HttpServerRequest> sentByOrigin) {
         Set<String> local = new LinkedHashSet<>();
         local.add(GENERIC_REPO_URL);
         String publicUrl = GrlcSpec.nanopubQueryUrl;
@@ -95,7 +140,7 @@ class RepoProxyInterceptor implements ProxyInterceptor {
             local.add(withTrailingSlash(publicUrl) + "repo/");
         }
         return new RepoProxyInterceptor(queryTimeoutSeconds,
-                withTrailingSlash(GrlcSpec.nanopubQueryInternalUrl) + "repo/", local);
+                withTrailingSlash(GrlcSpec.nanopubQueryInternalUrl) + "repo/", local, guard, sentByOrigin);
     }
 
     private static String withTrailingSlash(String url) {
@@ -121,15 +166,13 @@ class RepoProxyInterceptor implements ProxyInterceptor {
             return answer(context, 405, "Only queries are accepted here");
         }
 
-        String target = "/rdf4j-server/repositories/" + repo;
-        if (params != null) {
-            target += "?" + rewriteQueryParam(params);
-        }
-        req.setURI(Utils.appendQueryTimeout(target, queryTimeoutSeconds));
+        String targetParams = withEvaluationLimit(params == null ? null : rewriteQueryParam(params));
+        req.setURI("/rdf4j-server/repositories/" + repo + (targetParams == null ? "" : "?" + targetParams));
+        final List<String> queries = new ArrayList<>(params == null ? List.of() : values(params, "query"));
 
         boolean form = FORM_TYPE.equals(contentType);
         if (req.getMethod() != HttpMethod.POST || !(form || QUERY_TYPE.equals(contentType))) {
-            return context.sendRequest();
+            return send(context, repo, queries);
         }
         if (req.getBody().length() > MAX_BODY_BYTES) {
             return answer(context, 413, "Request too large");
@@ -144,10 +187,117 @@ class RepoProxyInterceptor implements ProxyInterceptor {
                 return answer(context, 405, "Only queries are accepted here");
             }
             String rewritten = form ? rewriteQueryParam(text) : rewriteServices(text);
+            if (form && queryTimeoutSeconds > 0) {
+                // The limit is the one in the address. RDF4J reads that one first, and a
+                // second one here is taken out so that this does not rest on the order alone.
+                rewritten = withoutParam(rewritten, "timeout");
+            }
             // The body has been read, so it is set again even if nothing changed.
             req.setBody(Body.body(rewritten.equals(text) ? body : Buffer.buffer(rewritten.getBytes(charset))));
-            return context.sendRequest();
+            if (form) {
+                queries.addAll(values(text, "query"));
+            } else {
+                queries.add(text);
+            }
+            return send(context, repo, queries);
         });
+    }
+
+    /**
+     * Sends the request on, unless it is a query that the guard refuses.
+     *
+     * @param queries the query texts of the request; none if it is not a query
+     */
+    private Future<ProxyResponse> send(ProxyContext context, String repo, List<String> queries) {
+        HttpServerRequest request = context.request().proxiedRequest();
+        if (guard == null || queries.isEmpty() || sentByOrigin.test(request)) {
+            return context.sendRequest();
+        }
+        String query = String.join("\n", queries);
+        DirectQueryGuard.Admission admission = guard.admit(repo, query, countServiceClauses(query),
+                System.currentTimeMillis());
+        if (admission instanceof DirectQueryGuard.Refused refused) {
+            logger.info("Refused query on repository {}: {}", repo, refused.reason());
+            if (refused.status() == 400) {
+                return answer(context, 400, "Bad request: " + refused.reason() + ".");
+            }
+            ProxyResponse response = context.request().response()
+                    .setStatusCode(refused.status())
+                    .putHeader("Retry-After", String.valueOf(refused.retryAfterSeconds()))
+                    .putHeader("Content-Type", "text/plain")
+                    .setBody(Body.body(Buffer.buffer("Query not started: " + refused.reason()
+                            + ". Try again in " + refused.retryAfterSeconds() + " s.")));
+            return Future.succeededFuture(response);
+        }
+        releaseWhenDone(request.response(), (DirectQueryGuard.Admitted) admission);
+        return context.sendRequest();
+    }
+
+    /**
+     * Releases an admitted query once its response has ended or its connection has closed,
+     * whichever comes first. A closed connection counts as not completed: the caller
+     * (typically the edge, after 10 s) gave up, and RDF4J may still be evaluating the query.
+     */
+    private void releaseWhenDone(HttpServerResponse response, DirectQueryGuard.Admitted admitted) {
+        AtomicBoolean released = new AtomicBoolean(false);
+        response.endHandler(v -> {
+            if (released.compareAndSet(false, true)) {
+                guard.release(admitted, response.getStatusCode() < 500, System.currentTimeMillis());
+            }
+        });
+        response.closeHandler(v -> {
+            if (released.compareAndSet(false, true)) {
+                guard.release(admitted, false, System.currentTimeMillis());
+            }
+        });
+    }
+
+    /**
+     * Counts the SERVICE clauses of a query, without parsing it: every occurrence of the
+     * keyword counts, also in a comment or in a string.
+     *
+     * @param sparql the query text
+     * @return the number of SERVICE clauses, or more
+     */
+    static int countServiceClauses(String sparql) {
+        String unescaped = CODEPOINT_ESCAPE.matcher(sparql).replaceAll(r -> {
+            int codepoint = Integer.parseInt(r.group(1) != null ? r.group(1) : r.group(2), 16);
+            return Character.isValidCodePoint(codepoint)
+                    ? Matcher.quoteReplacement(Character.toString(codepoint)) : "";
+        });
+        int count = 0;
+        Matcher m = SERVICE_KEYWORD.matcher(unescaped);
+        while (m.find()) {
+            count++;
+        }
+        return count;
+    }
+
+    /**
+     * Sets the evaluation limit in the parameters of a request: the one of this instance,
+     * or a shorter one if the caller asked for it. With no limit on this instance the
+     * parameters are left as they are.
+     *
+     * @param params the parameters as in a query string; null for none
+     * @return the parameters with exactly one {@code timeout}; null for none
+     */
+    String withEvaluationLimit(String params) {
+        if (queryTimeoutSeconds <= 0) {
+            return params;
+        }
+        int limit = queryTimeoutSeconds;
+        if (params != null) {
+            // RDF4J would use the first one, so that is the one the caller asked for.
+            List<String> asked = values(params, "timeout");
+            if (!asked.isEmpty() && asked.get(0) != null && asked.get(0).matches("[0-9]{1,9}")) {
+                int seconds = Integer.parseInt(asked.get(0));
+                if (seconds > 0 && seconds < limit) {
+                    limit = seconds;
+                }
+            }
+            params = withoutParam(params, "timeout");
+        }
+        return (params == null || params.isEmpty() ? "" : params + "&") + "timeout=" + limit;
     }
 
     @Override
@@ -194,6 +344,35 @@ class RepoProxyInterceptor implements ProxyInterceptor {
             out.add(param);
         }
         return changed ? String.join("&", out) : params;
+    }
+
+    /**
+     * @return the decoded values of the parameters of that name, in their order; null
+     *         stands for a value that is not validly encoded
+     */
+    private static List<String> values(String params, String name) {
+        List<String> values = new ArrayList<>();
+        for (String param : params.split("&", -1)) {
+            int eq = param.indexOf('=');
+            if (eq > 0 && name.equals(decode(param.substring(0, eq)))) {
+                values.add(decode(param.substring(eq + 1)));
+            }
+        }
+        return values;
+    }
+
+    /**
+     * @return the parameters without those of that name, the others in their order
+     */
+    private static String withoutParam(String params, String name) {
+        List<String> out = new ArrayList<>();
+        for (String param : params.split("&", -1)) {
+            int eq = param.indexOf('=');
+            if (!name.equals(decode(eq < 0 ? param : param.substring(0, eq)))) {
+                out.add(param);
+            }
+        }
+        return String.join("&", out);
     }
 
     private static boolean hasParam(String params, String name) {
