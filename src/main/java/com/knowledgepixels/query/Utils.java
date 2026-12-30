@@ -241,8 +241,9 @@ public class Utils {
      * enough of those zombie evaluations pinning store snapshots sent the changeset overlay
      * into a self-reinforcing pile-up that saturated every worker thread (incident 2026-08-21).
      * <p>
-     * A URI that already carries a {@code timeout} parameter is returned unchanged, so
-     * clients can request a shorter (or longer) limit explicitly. A non-positive
+     * A URI that already carries a {@code timeout} parameter is returned unchanged, so use
+     * this only for a URI whose parameters the caller did not write. For {@code /repo},
+     * where it did, {@link RepoProxyInterceptor} sets the limit. A non-positive
      * {@code timeoutSeconds} disables injection.
      *
      * @param uri            the request URI, with or without a query string

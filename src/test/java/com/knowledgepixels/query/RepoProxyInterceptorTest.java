@@ -16,9 +16,12 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
@@ -50,6 +53,9 @@ class RepoProxyInterceptorTest {
     }
 
     private final List<Received> received = new CopyOnWriteArrayList<>();
+    /** While set, the stub keeps its answers back, as RDF4J does while it evaluates a query. */
+    private volatile boolean originHoldsAnswers;
+    private final List<Runnable> heldAnswers = new CopyOnWriteArrayList<>();
     private final HttpClient client = HttpClient.newHttpClient();
 
     private Vertx vertx;
@@ -62,19 +68,30 @@ class RepoProxyInterceptorTest {
         origin = await(vertx.createHttpServer().requestHandler(req -> req.body().onSuccess(body -> {
             received.add(new Received(req.method().name(), req.uri(), req.getHeader("Content-Type"),
                     req.getHeader("Content-Length"), body.toString()));
-            req.response().putHeader("Content-Type", "text/csv").end(ORIGIN_ANSWER);
+            Runnable answer = () -> req.response().putHeader("Content-Type", "text/csv").end(ORIGIN_ANSWER);
+            if (originHoldsAnswers) {
+                heldAnswers.add(answer);
+            } else {
+                answer.run();
+            }
         })).listen(0, "localhost"));
 
-        // The routes as MainVerticle sets them up, with the stub as origin.
+        front = frontWith(interceptor());
+    }
+
+    /**
+     * The routes as MainVerticle sets them up, with the stub as origin.
+     */
+    private HttpServer frontWith(RepoProxyInterceptor interceptor) throws Exception {
         HttpProxy proxy = HttpProxy.reverseProxy(vertx.createHttpClient());
         proxy.origin(origin.actualPort(), "localhost");
-        proxy.addInterceptor(interceptor());
+        proxy.addInterceptor(interceptor);
         Router router = Router.router(vertx);
         router.route().handler(MainVerticle.corsHandler());
         router.route(HttpMethod.GET, "/repo/*").handler(ProxyHandler.create(proxy));
         router.route(HttpMethod.POST, "/repo/*").handler(ProxyHandler.create(proxy));
         router.route(HttpMethod.HEAD, "/repo/*").handler(ProxyHandler.create(proxy));
-        front = await(vertx.createHttpServer().requestHandler(router).listen(0, "localhost"));
+        return await(vertx.createHttpServer().requestHandler(router).listen(0, "localhost"));
     }
 
     @AfterEach
@@ -165,11 +182,65 @@ class RepoProxyInterceptorTest {
         assertTrue(received.get(0).uri().contains("default-graph-uri=https://example.org/a/b"), received.get(0).uri());
     }
 
+    // ---- the evaluation limit ----
+
     @Test
-    void timeoutOfTheCallerIsKept() throws Exception {
+    void shorterTimeoutOfTheCallerIsKept() throws Exception {
         assertEquals(200, get("/repo/full?timeout=5&query=" + enc(PLAIN_QUERY)).statusCode());
 
-        assertEquals("/rdf4j-server/repositories/full?timeout=5&query=" + enc(PLAIN_QUERY), received.get(0).uri());
+        assertEquals("/rdf4j-server/repositories/full?query=" + enc(PLAIN_QUERY) + "&timeout=5", received.get(0).uri());
+    }
+
+    @Test
+    void callerGetsNoLongerTimeoutThanTheInstanceHas() throws Exception {
+        for (String asked : List.of("61", "600", "999999999", "0", "-1", "", "5x", "12345678901", "%36%30%30")) {
+            received.clear();
+            assertEquals(200, get("/repo/full?timeout=" + asked + "&query=" + enc(PLAIN_QUERY)).statusCode(), asked);
+
+            assertEquals("/rdf4j-server/repositories/full?query=" + enc(PLAIN_QUERY) + "&timeout=60",
+                    received.get(0).uri(), asked);
+        }
+    }
+
+    @Test
+    void onlyOneTimeoutIsSentOnHoweverItIsWritten() throws Exception {
+        // RDF4J would use the first of several, so the first is what the caller asked for.
+        assertEquals(200, get("/repo/full?timeout=600&query=" + enc(PLAIN_QUERY) + "&timeout=5&%74imeout=7")
+                .statusCode());
+        assertEquals(200, get("/repo/full?%74imeout=7&query=" + enc(PLAIN_QUERY) + "&timeout=600").statusCode());
+
+        assertEquals("/rdf4j-server/repositories/full?query=" + enc(PLAIN_QUERY) + "&timeout=60", received.get(0).uri());
+        assertEquals("/rdf4j-server/repositories/full?query=" + enc(PLAIN_QUERY) + "&timeout=7", received.get(1).uri());
+    }
+
+    @Test
+    void timeoutInAFormBodyIsNotSentOn() throws Exception {
+        assertEquals(200, post("/repo/full", "application/x-www-form-urlencoded",
+                "timeout=600&query=" + enc(PLAIN_QUERY) + "&infer=false").statusCode());
+
+        assertEquals("/rdf4j-server/repositories/full?timeout=60", received.get(0).uri());
+        assertEquals("query=" + enc(PLAIN_QUERY) + "&infer=false", received.get(0).body());
+        assertEquals(String.valueOf(received.get(0).body().length()), received.get(0).contentLength());
+    }
+
+    @Test
+    void requestWithoutParametersGetsTheTimeoutToo() throws Exception {
+        assertEquals(200, post("/repo/full", "application/sparql-query", PLAIN_QUERY).statusCode());
+        assertEquals(200, get("/repo/full?").statusCode());
+
+        assertEquals("/rdf4j-server/repositories/full?timeout=60", received.get(0).uri());
+        assertEquals("/rdf4j-server/repositories/full?timeout=60", received.get(1).uri());
+    }
+
+    @Test
+    void instanceWithoutALimitLeavesTheParametersAlone() throws Exception {
+        HttpServer unlimited = frontWith(new RepoProxyInterceptor(0, INTERNAL, Set.of(GENERIC, PUBLIC)));
+
+        assertEquals(200, client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + unlimited.actualPort()
+                + "/repo/full?timeout=600&query=" + enc(PLAIN_QUERY))).GET().build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode());
+
+        assertEquals("/rdf4j-server/repositories/full?timeout=600&query=" + enc(PLAIN_QUERY), received.get(0).uri());
     }
 
     @Test
@@ -248,8 +319,9 @@ class RepoProxyInterceptorTest {
         assertEquals(200, get("/repo/spaces?timeout=60&infer=false&query=" + enc(federated(GENERIC)) + "&x=a%2Fb+c").statusCode());
 
         String uri = received.get(0).uri();
-        assertTrue(uri.startsWith("/rdf4j-server/repositories/spaces?timeout=60&infer=false&query="), uri);
-        assertTrue(uri.endsWith("&x=a%2Fb+c"), uri);
+        // The timeout, which the reverse proxy puts first, goes to the end; the rest stays.
+        assertTrue(uri.startsWith("/rdf4j-server/repositories/spaces?infer=false&query="), uri);
+        assertTrue(uri.endsWith("&x=a%2Fb+c&timeout=60"), uri);
         assertEquals(federated(INTERNAL), received.get(0).queryParam());
     }
 
@@ -315,7 +387,205 @@ class RepoProxyInterceptorTest {
         assertTrue(received.isEmpty(), received.toString());
     }
 
-    // ---- the replacement itself ----
+    // ---- limits on the queries in evaluation ----
+
+    private static final String FROM_RDF4J = "X-Test-From-Rdf4j";
+
+    /** At most 2 identical requests, 3 evaluations and 4 SERVICE clauses; failures count after 200 ms. */
+    private final DirectQueryGuard guard = new DirectQueryGuard(2, 3, 4, 200, 60_000, 120_000);
+
+    private HttpServer guarded() throws Exception {
+        return frontWith(new RepoProxyInterceptor(60, INTERNAL, Set.of(GENERIC, PUBLIC), guard,
+                request -> request.getHeader(FROM_RDF4J) != null));
+    }
+
+    private static HttpRequest.Builder query(HttpServer server, String repo, String query) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + server.actualPort() + "/repo/" + repo
+                + "?query=" + enc(query))).GET();
+    }
+
+    private CompletableFuture<HttpResponse<String>> sendAsync(HttpRequest.Builder request) {
+        return client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void waitUntil(java.util.function.BooleanSupplier condition, String what) throws Exception {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.currentTimeMillis() < deadline, "Timed out waiting until " + what);
+            Thread.sleep(10);
+        }
+    }
+
+    private static String numbered(int n) {
+        return "select * where { ?s ?p ?o } limit " + n;
+    }
+
+    private static String withServiceClauses(int n) {
+        return "select * where { " + ("service <" + GENERIC + "meta> { ?s ?p ?o } ").repeat(n) + "}";
+    }
+
+    @Test
+    void queryIsRefusedWhileTooManyAreInEvaluation() throws Exception {
+        HttpServer server = guarded();
+        originHoldsAnswers = true;
+        List<CompletableFuture<HttpResponse<String>>> running = List.of(
+                sendAsync(query(server, "full", numbered(1))),
+                sendAsync(query(server, "meta", numbered(2))),
+                sendAsync(query(server, "text", numbered(3))));
+        waitUntil(() -> received.size() == 3, "three queries are at the origin");
+
+        HttpResponse<String> refused = client.send(query(server, "last30d", numbered(4)).build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(503, refused.statusCode());
+        assertTrue(refused.headers().firstValue("Retry-After").isPresent());
+        assertTrue(refused.body().startsWith("Query not started: "), refused.body());
+        assertEquals("*", refused.headers().firstValue("Access-Control-Allow-Origin").orElse(null));
+        assertEquals(3, received.size(), "A refused query is not sent on");
+
+        heldAnswers.forEach(Runnable::run);
+        for (CompletableFuture<HttpResponse<String>> r : running) {
+            assertEquals(200, r.get(10, TimeUnit.SECONDS).statusCode());
+        }
+        waitUntil(() -> guard.evaluations(System.currentTimeMillis()) == 0, "the answered queries stop counting");
+        originHoldsAnswers = false;
+        assertEquals(200, client.send(query(server, "last30d", numbered(4)).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void queryThatItsCallerGaveUpOnKeepsCounting() throws Exception {
+        HttpServer server = guarded();
+        originHoldsAnswers = true;
+
+        // The caller gives up, as the edge does after 10 s, while the origin is still at it.
+        assertThrows(HttpTimeoutException.class, () -> client.send(
+                query(server, "full", numbered(1)).timeout(Duration.ofMillis(600)).build(),
+                HttpResponse.BodyHandlers.ofString()));
+        originHoldsAnswers = false;
+
+        // From then on the same query is refused: its evaluation may run on, long after the
+        // caller has left. (Two identical ones may run at a time, so this is not that limit.)
+        HttpRequest same = query(server, "full", numbered(1)).build();
+        waitUntil(() -> {
+            try {
+                return client.send(same, HttpResponse.BodyHandlers.ofString()).statusCode() == 503;
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        }, "the query that was given up on is refused");
+        assertEquals(1, guard.evaluations(System.currentTimeMillis()));
+        // Other queries still go ahead.
+        assertEquals(200, client.send(query(server, "full", numbered(2)).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode());
+        heldAnswers.forEach(Runnable::run);
+    }
+
+    @Test
+    void requestsOfRdf4jItselfAreNotCounted() throws Exception {
+        HttpServer server = guarded();
+        originHoldsAnswers = true;
+        List<CompletableFuture<HttpResponse<String>>> running = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            // More than any limit allows, the same text every time, and many SERVICE clauses.
+            running.add(sendAsync(query(server, "full", withServiceClauses(9)).header(FROM_RDF4J, "yes")));
+        }
+        waitUntil(() -> received.size() == 5, "all of them are at the origin");
+
+        assertEquals(0, guard.evaluations(System.currentTimeMillis()));
+        heldAnswers.forEach(Runnable::run);
+        for (CompletableFuture<HttpResponse<String>> r : running) {
+            assertEquals(200, r.get(10, TimeUnit.SECONDS).statusCode());
+        }
+    }
+
+    @Test
+    void requestsThatAreNoQueriesAreNotCounted() throws Exception {
+        HttpServer server = guarded();
+        originHoldsAnswers = true;
+        URI repo = URI.create("http://localhost:" + server.actualPort() + "/repo/full");
+        for (int i = 0; i < 5; i++) {
+            client.sendAsync(HttpRequest.newBuilder(repo).GET().build(), HttpResponse.BodyHandlers.ofString());
+        }
+        waitUntil(() -> received.size() == 5, "all of them are at the origin");
+
+        assertEquals(0, guard.evaluations(System.currentTimeMillis()));
+        heldAnswers.forEach(Runnable::run);
+    }
+
+    @Test
+    void queryWithTooManyServiceClausesIsABadRequestHoweverItIsSent() throws Exception {
+        HttpServer server = guarded();
+        String tooMany = withServiceClauses(5);
+        URI repo = URI.create("http://localhost:" + server.actualPort() + "/repo/full");
+
+        HttpResponse<String> byGet = client.send(query(server, "full", tooMany).build(),
+                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> byForm = client.send(HttpRequest.newBuilder(repo)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("query=" + enc(tooMany))).build(),
+                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> byBody = client.send(HttpRequest.newBuilder(repo)
+                .header("Content-Type", "application/sparql-query")
+                .POST(HttpRequest.BodyPublishers.ofString(tooMany)).build(), HttpResponse.BodyHandlers.ofString());
+
+        for (HttpResponse<String> response : List.of(byGet, byForm, byBody)) {
+            assertEquals(400, response.statusCode());
+            assertTrue(response.body().contains("5 SERVICE clauses"), response.body());
+            assertTrue(response.headers().firstValue("Retry-After").isEmpty());
+        }
+        assertTrue(received.isEmpty(), received.toString());
+        // As many as the limit are accepted.
+        assertEquals(200, client.send(query(server, "full", withServiceClauses(4)).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void serviceClausesOfTheQueriesInEvaluationAreCountedTogether() throws Exception {
+        HttpServer server = guarded();
+        originHoldsAnswers = true;
+        CompletableFuture<HttpResponse<String>> running = sendAsync(query(server, "full", withServiceClauses(3)));
+        waitUntil(() -> received.size() == 1, "the query is at the origin");
+
+        HttpResponse<String> refused = client.send(query(server, "meta", withServiceClauses(2)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(503, refused.statusCode());
+        assertTrue(refused.body().contains("SERVICE clauses"), refused.body());
+
+        heldAnswers.forEach(Runnable::run);
+        assertEquals(200, running.get(10, TimeUnit.SECONDS).statusCode());
+        waitUntil(() -> guard.serviceClauses(System.currentTimeMillis()) == 0, "the answered query stops counting");
+        originHoldsAnswers = false;
+        assertEquals(200, client.send(query(server, "meta", withServiceClauses(2)).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void countServiceClauses_findsTheKeywordHoweverItIsWritten() {
+        assertEquals(0, RepoProxyInterceptor.countServiceClauses(PLAIN_QUERY));
+        for (String clause : List.of(
+                "service <https://example.org/repo/full> { ?s ?p ?o }",
+                "SERVICE<https://example.org/repo/full>{ ?s ?p ?o }",
+                "Service Silent <https://example.org/repo/full> { ?s ?p ?o }",
+                "service\n\t<https://example.org/repo/full> { ?s ?p ?o }",
+                "service#x\n<https://example.org/repo/full> { ?s ?p ?o }",
+                "service ?endpoint { ?s ?p ?o }",
+                "service ex:endpoint { ?s ?p ?o }",
+                "\\u0073ervice <https://example.org/repo/full> { ?s ?p ?o }",
+                "\\U00000053ERVICE <https://example.org/repo/full> { ?s ?p ?o }")) {
+            assertEquals(1, RepoProxyInterceptor.countServiceClauses("select * where { " + clause + " }"), clause);
+            assertEquals(2, RepoProxyInterceptor.countServiceClauses(
+                    "select * where { ?a ?b ?c.{" + clause + "}" + clause + " }"), clause);
+        }
+    }
+
+    @Test
+    void countServiceClauses_passesOverNamesThatContainTheWord() {
+        assertEquals(0, RepoProxyInterceptor.countServiceClauses("prefix service: <https://example.org/service/> "
+                + "select ?service $service ?services where { ?service a ex:service, service:Kind, ex:my-service ; "
+                + "<https://example.org/service> ?web_service ; <https://example.org#service> ?services }"));
+    }
+
 
     @Test
     void rewriteServices_acceptsTheWaysAServiceClauseIsWritten() {
