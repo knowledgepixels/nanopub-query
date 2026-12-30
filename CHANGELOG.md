@@ -1,3 +1,13 @@
+## [1.34.5](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.4...nanopub-query-1.34.5) (2026-12-30)
+
+### Bug Fixes
+
+* **spaces:** publish the empty state of a trust state without approved accounts ([7b6c3bd](https://github.com/knowledgepixels/nanopub-query/commit/7b6c3bdc2d140c1fbfc50fed782edc5ccb5a8a5f))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([afeddb5](https://github.com/knowledgepixels/nanopub-query/commit/afeddb59048cdac9b33f608236358588d7654acc))
+
 ## [1.34.4](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.3...nanopub-query-1.34.4) (2026-12-30)
 
 ### Bug Fixes
