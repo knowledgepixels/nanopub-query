@@ -378,8 +378,13 @@ public final class AuthorityResolver {
         // to fail for a trust-derived state.
         //
         // So the condition is: nothing was produced *while the trust state still has
-        // content to mirror*. That is the shape of a read failure. A genuinely empty
-        // trust state yields an empty build and is published normally.
+        // accounts the mirror would have copied*. That is the shape of a read failure.
+        // A trust state without any approved account yields an empty build and is
+        // published normally: whether it is empty altogether, or holds only accounts
+        // that are not approved. The second is what a registry publishes while none of
+        // its approved accounts is loaded, for as long as that lasts. Asking only
+        // whether the trust state held anything took that for a read failure, and
+        // every tick then ran the whole build again and withheld its result.
         //
         // Only guarded when a previous state exists: a genuinely empty first build on
         // a fresh instance has nothing to lose and must still be allowed to publish.
@@ -390,17 +395,21 @@ public final class AuthorityResolver {
         // that were reported inserted and then measured as zero. This guard is for the
         // total-read-failure case, which the same outage came close to several times.
         long insertedTotal = totalInserted(counts);
-        if (mirrored == 0 && insertedTotal == 0 && oldGraph != null
-                && trustStateHasContent(trustStateHash)) {
-            logger.error("AuthorityResolver.runFullBuild: build produced an empty state graph "
-                    + "(mirrored=0, inserted=0) while trust state {} still has content and {} "
-                    + "holds the current state — refusing to flip the pointer or drop it. "
-                    + "This is the shape of a total read failure; the next tick will retry.",
-                    abbrev(trustStateHash), oldGraph);
-            if (!rebuildInPlace) {
-                dropGraph(newGraph);
+        if (mirrored == 0 && insertedTotal == 0 && oldGraph != null) {
+            if (trustStateHasApprovedAccounts(trustStateHash)) {
+                logger.error("AuthorityResolver.runFullBuild: build produced an empty state graph "
+                        + "(mirrored=0, inserted=0) while trust state {} still has approved accounts "
+                        + "and {} holds the current state — refusing to flip the pointer or drop it. "
+                        + "This is the shape of a total read failure; the next tick will retry.",
+                        abbrev(trustStateHash), oldGraph);
+                if (!rebuildInPlace) {
+                    dropGraph(newGraph);
+                }
+                return;
             }
-            return;
+            logger.warn("AuthorityResolver.runFullBuild: trust state {} has no approved account, "
+                    + "so the build is empty; publishing it in place of {}",
+                    abbrev(trustStateHash), oldGraph);
         }
 
         // 3. Stamp processedUpTo inside the new graph.
@@ -3841,7 +3850,9 @@ public final class AuthorityResolver {
      * @return number of rows mirrored (useful for metrics / logging)
      */
     /**
-     * Whether the given trust state's graph holds anything at all.
+     * Whether the given trust state's graph holds an account that
+     * {@link #mirrorTrustState} copies: an {@code npa:AccountState} with an approved
+     * status, an agent and a pubkey.
      *
      * <p>Used by {@link #runFullBuild} to tell a build that read nothing because the store
      * would not answer from a build that read nothing because there is nothing to read. Only
@@ -3851,13 +3862,21 @@ public final class AuthorityResolver {
      * <p>Throws rather than guessing if the trust repo cannot be read — {@link #runFullBuild}
      * then aborts without publishing or dropping anything, which is the safe direction.
      *
+     * <p>It asks for these accounts and not for any triple: a trust state can hold accounts
+     * and no approved one among them, and a build from that one is empty for good reason.
+     *
      * @param trustStateHash the trust state hash
-     * @return true if the trust state graph contains at least one triple
+     * @return true if the trust state graph contains at least one account the mirror copies
      */
-    boolean trustStateHasContent(String trustStateHash) {
+    boolean trustStateHasApprovedAccounts(String trustStateHash) {
         IRI trustStateIri = NPAT.forHash(trustStateHash);
         try (RepositoryConnection conn = TripleStore.get().getRepoConnection(TRUST_REPO)) {
-            String query = String.format("ASK { GRAPH <%s> { ?s ?p ?o } }", trustStateIri);
+            String approved = APPROVED_SET.stream().map(i -> "<" + i + ">").sorted()
+                    .collect(Collectors.joining(", "));
+            String query = String.format("ASK { GRAPH <%s> { "
+                    + "?account a <%s> ; <%s> ?status ; <%s> ?agent ; <%s> ?pubkey . "
+                    + "FILTER(?status IN (%s)) } }",
+                    trustStateIri, NPA_ACCOUNT_STATE, NPA_TRUST_STATUS, NPA_AGENT, NPA_PUBKEY, approved);
             return conn.prepareBooleanQuery(QueryLanguage.SPARQL, query).evaluate();
         } catch (Exception ex) {
             throw new SpaceStateUnavailableException(

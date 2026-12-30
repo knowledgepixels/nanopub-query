@@ -92,7 +92,7 @@ class AuthorityResolverBuildGuardTest {
         doReturn(mirrored).when(ar).mirrorTrustState(anyString(), any(IRI.class));
         doReturn(tierCounts).when(ar).runAllTierLoops(any(IRI.class), anyLong());
         doReturn(new TierSubjectTotals(0L, 0L, 0L)).when(ar).computeTierSubjectTotals(any(IRI.class));
-        doReturn(true).when(ar).trustStateHasContent(anyString());
+        doReturn(true).when(ar).trustStateHasApprovedAccounts(anyString());
         doNothing().when(ar).writeProcessedUpTo(any(IRI.class), anyLong());
         doNothing().when(ar).writeStateTripleCount(any(IRI.class));
         doNothing().when(ar).flipPointer(any(IRI.class));
@@ -101,8 +101,8 @@ class AuthorityResolverBuildGuardTest {
     }
 
     @Test
-    void emptyBuildIsNotPublishedWhenTheTrustStateStillHasContent() {
-        // Total read failure: nothing came back, yet the trust state still holds rows to
+    void emptyBuildIsNotPublishedWhenTheTrustStateStillHasApprovedAccounts() {
+        // Total read failure: nothing came back, yet the trust state still holds accounts to
         // mirror. The emptiness cannot be true, so it must not be published.
         AuthorityResolver ar = buildSpy(OLD_GRAPH, 0, counts(0));
 
@@ -115,12 +115,12 @@ class AuthorityResolverBuildGuardTest {
     }
 
     @Test
-    void emptyBuildIsPublishedWhenTheTrustStateIsGenuinelyEmpty() {
-        // The other half of the guard. If the trust state really is empty, an empty space
+    void emptyBuildIsPublishedWhenTheTrustStateHasNoApprovedAccount() {
+        // The other half of the guard. If the trust state has no approved account, an empty space
         // state is the correct answer and withholding it would pin stale trust data in
         // place — over-permissive, and revocations would stop propagating.
         AuthorityResolver ar = buildSpy(OLD_GRAPH, 0, counts(0));
-        doReturn(false).when(ar).trustStateHasContent(anyString());
+        doReturn(false).when(ar).trustStateHasApprovedAccounts(anyString());
 
         ar.runFullBuild(HASH);
 

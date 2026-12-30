@@ -197,6 +197,112 @@ class AuthorityResolverPipelineTest {
         }
     }
 
+    // ---------------- empty-build guard: what the trust state holds ----------------
+
+    @Test
+    void trustStateHasApprovedAccounts_isTrueForEachApprovedStatus() {
+        for (String status : TrustStateLoader.APPROVED_STATUSES) {
+            try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+                trustAccount(store, HASH, "a1", "https://example.org/alice", "pk1", status);
+                assertTrue(resolver().trustStateHasApprovedAccounts(HASH), status);
+            }
+        }
+    }
+
+    @Test
+    void trustStateHasApprovedAccounts_isFalseWhenNoAccountIsApproved() {
+        // What a registry publishes while none of its approved accounts is loaded: the
+        // trust state holds accounts, and the mirror has nothing to copy from it.
+        try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+            trustAccount(store, HASH, "a1", "https://example.org/mallory", "pk1", "contested");
+            trustAccount(store, HASH, "a2", "https://example.org/eve", "pk2", "skipped");
+            assertFalse(resolver().trustStateHasApprovedAccounts(HASH));
+            assertEquals(0, resolver().mirrorTrustState(HASH, SpacesVocab.forSpaceState(HASH, 1L)),
+                    "the check and the mirror agree");
+        }
+    }
+
+    @Test
+    void trustStateHasApprovedAccounts_isFalseForAnEmptyOrAnotherTrustState() {
+        try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+            assertFalse(resolver().trustStateHasApprovedAccounts(HASH), "nothing there at all");
+            trustAccount(store, "otherhash", "a1", "https://example.org/alice", "pk1", "loaded");
+            assertFalse(resolver().trustStateHasApprovedAccounts(HASH), "scoped to its own graph");
+        }
+    }
+
+    @Test
+    void trustStateHasApprovedAccounts_leavesOutTheRowsTheMirrorSkips() {
+        // An approved row without agent or pubkey is not mirrored, so it is no reason
+        // to expect a mirrored row either.
+        try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+            store.update(TRUST, "INSERT DATA { GRAPH <%1$s> { "
+                    .formatted(NPAT.forHash(HASH))
+                    + "<https://example.org/acct/noAgent> a <%1$sAccountState> ; <%1$spubkey> \"pk1\" ; <%1$strustStatus> <%1$sloaded> . "
+                    .formatted(NPA.NAMESPACE)
+                    + "<https://example.org/acct/noPubkey> a <%1$sAccountState> ; <%1$sagent> <https://example.org/x> ; <%1$strustStatus> <%1$sloaded> . } }"
+                    .formatted(NPA.NAMESPACE));
+            assertFalse(resolver().trustStateHasApprovedAccounts(HASH));
+        }
+    }
+
+    @Test
+    void trustStateHasApprovedAccounts_throwsWhenTheTrustRepoCannotBeRead() {
+        try (MockedStatic<TripleStore> ts = Mockito.mockStatic(TripleStore.class)) {
+            TripleStore broken = Mockito.mock(TripleStore.class);
+            Mockito.when(broken.getRepoConnection(Mockito.anyString()))
+                    .thenThrow(new RuntimeException("store down"));
+            ts.when(TripleStore::get).thenReturn(broken);
+
+            assertThrows(AuthorityResolver.SpaceStateUnavailableException.class,
+                    () -> resolver().trustStateHasApprovedAccounts(HASH));
+        }
+    }
+
+    @Test
+    void runFullBuild_publishesAnEmptyStateForATrustStateWithoutApprovedAccounts() {
+        // The space state of an earlier trust state must not outlive it: with only
+        // accounts that are not approved in the current one, the build is empty, and
+        // it takes the place of the old state rather than being built again and again.
+        try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+            trustAccount(store, HASH, "a1", "https://example.org/mallory", "pk1", "contested");
+            trustAccount(store, HASH, "a2", "https://example.org/eve", "pk2", "skipped");
+            setLoadCounter(store, 42L);
+            IRI stale = SpacesVocab.forSpaceState("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 7L);
+            store.update(SPACES, "INSERT DATA { GRAPH <%s> { <http://example.org/s> <http://example.org/p> 1 } }".formatted(stale));
+            resolver().flipPointer(stale);
+
+            resolver().runFullBuild(HASH);
+
+            IRI expected = SpacesVocab.forSpaceState(HASH, 42L);
+            assertEquals(expected, resolver().getCurrentSpaceStateGraph(), "pointer moved to the new graph");
+            assertEquals(42L, resolver().readProcessedUpTo(expected), "the new graph is stamped as finished");
+            assertEquals(0L, store.graphSize(SPACES, stale), "the state of the earlier trust state is dropped");
+            assertFalse(store.ask(SPACES, "ASK { GRAPH <%s> { ?a a <%sAccountState> } }".formatted(expected, NPA.NAMESPACE)),
+                    "no account is mirrored");
+        }
+    }
+
+    @Test
+    void runFullBuild_keepsTheOldStateWhenApprovedAccountsCouldNotBeMirrored() {
+        // The case the guard is for: the trust state has approved accounts, and the
+        // build still came out empty.
+        try (InMemoryTripleStore store = new InMemoryTripleStore()) {
+            trustAccount(store, HASH, "a1", "https://example.org/alice", "pk1", "loaded");
+            setLoadCounter(store, 42L);
+            IRI stale = SpacesVocab.forSpaceState("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 7L);
+            store.update(SPACES, "INSERT DATA { GRAPH <%s> { <http://example.org/s> <http://example.org/p> 1 } }".formatted(stale));
+            resolver().flipPointer(stale);
+            AuthorityResolver ar = Mockito.spy(resolver());
+            Mockito.doReturn(0).when(ar).mirrorTrustState(Mockito.anyString(), Mockito.any(IRI.class));
+
+            ar.runFullBuild(HASH);
+
+            assertEquals(stale, ar.getCurrentSpaceStateGraph(), "pointer stays where it was");
+            assertEquals(1L, store.graphSize(SPACES, stale), "the old state is kept");
+        }
+    }
+
     // ---------------- pointer + counter helpers ----------------
 
     @Test
