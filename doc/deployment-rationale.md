@@ -17,8 +17,9 @@ Both published ports that carry data are bound to `127.0.0.1`:
   DELETE on the repository URL and via the Workbench UI. Published on all interfaces it is an unauthenticated write
   endpoint on the public IP, which bypasses whatever the reverse proxy restricts. It is reached as
   `http://rdf4j:8080/` from the query container. (Compare the 2026-08-02 Solr wipe on vodex.petapico.org.)
-- **Query app (`127.0.0.1:9393`)**: the app has no authentication either, and forwards `/repo` requests of every method
-  to RDF4J, so publishing it on all interfaces opens the same hole.
+- **Query app (`127.0.0.1:9393`)**: the app has no authentication either. Its `/repo` route sends queries on to RDF4J
+  and its `/api` route runs them there, with none of the limits on rate, duration and methods that the reverse proxy
+  sets, so it is published for the reverse proxy only.
 
 A host firewall does not help here, since Docker manages its own iptables rules. The metrics port `9394` is
 localhost-only as well; see [monitoring](../monitoring/README.md).
@@ -105,8 +106,8 @@ their start plus `RDF4J_QUERY_TIMEOUT_SECONDS`.
   128 readers, so that direct `/repo` requests, `SERVICE` calls and the loaders keep theirs.
 
 Refused requests get the same 503 with `Retry-After`. In normal operation a host has 10 to 20 `/api` requests in
-flight, almost all of them done within a second, so neither limit is reached. Direct `/repo` requests are not counted:
-on our hosts nginx sends them to RDF4J without passing through the app.
+flight, almost all of them done within a second, so neither limit is reached. Direct `/repo` requests are not counted;
+the reverse proxy limits them, per client.
 
 ## Fetching socket timeout
 
@@ -143,6 +144,20 @@ defaults to `http://query:9393/` (this service); only set it if the app is reach
 address. Do not point it at the public URL: federated `/api` traffic would then loop through the public edge and
 compete with external clients for the reverse proxy's connection limits (issue #142, incident 2026-07-28).
 
+The rewriting happens in two places:
+
+- **`/api`**: in the text of a published query, the instance-independent address
+  `https://w3id.org/np/l/nanopub-query-1.1/repo/` is replaced wherever it occurs, and the query's endpoint has to
+  start with it.
+- **`/repo`**: in a query sent to a repository directly, the address is replaced in `SERVICE` clauses only, because
+  such a query may also look for the address in the data. Here the instance's own public address (`NANOPUB_QUERY_URL`
+  plus `repo/`) is replaced as well: Nanodash's link to the query editor puts that address into the query. A
+  `SERVICE` clause that reaches its address some other way, through a variable or a prefixed name, is not replaced.
+
+Either way the federated part of a query runs on the instance that received it. For `/repo` this needs the reverse
+proxy to send those requests through the app, as [nginx.conf](../nginx.conf) does; sent to RDF4J directly, they arrive
+there as written.
+
 The RDF4J container gets the same variable for the healthcheck's federation probe (see [below](#healthcheck)), so the
 probe tests the real federation route. Set it explicitly empty to disable the probe.
 
@@ -157,10 +172,11 @@ and nothing beyond the host: not the internet, and not the other containers of t
 
 What follows from that:
 
-- **Queries have to use the canonical address in `SERVICE` clauses.** A query that names a query instance by its
-  public host name no longer runs. Of the published queries, the only ones that did so were updated or are obsolete.
+- **`SERVICE` clauses have to name this instance**, by the instance-independent address or, on `/repo`, by its own
+  public address. A query that names another query instance by its host name no longer runs. Of the published
+  queries, the only ones that did so were updated or are obsolete.
 - **`internal: true` is not an option.** It would be the stricter setting, but such a network cannot publish a port,
-  and the reverse proxy reaches RDF4J on `127.0.0.1:8081`.
+  and RDF4J is reached on `127.0.0.1:8081` from the host, for maintenance and monitoring.
 - **The query app needs its default route on the other network** (`gw_priority` on `default`), or it loses its way to
   the registry. That setting needs Docker Engine 28 or later.
 - **The image has to contain curl.** The healthcheck needs it, the RDF4J images have none, and `init.sh` can no

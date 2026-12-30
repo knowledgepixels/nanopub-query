@@ -9,8 +9,8 @@ services:
     image: nanopub/query:${NANOPUB_QUERY_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
-      # Localhost only: no authentication, and /repo requests of every method
-      # reach RDF4J (rationale: #ports-bound-to-localhost).
+      # Localhost only: no authentication, and none of the reverse proxy's limits
+      # (rationale: #ports-bound-to-localhost).
       - "127.0.0.1:9393:9393"
       # :9394 is only accessible from localhost as it is used for the /metrics endpoint
       - "127.0.0.1:9394:9394"
@@ -165,9 +165,9 @@ services:
 networks:
   # No address translation for outgoing connections, so nothing on this network
   # gets an answer from outside the host. A network with `internal: true` would be
-  # stricter, but it cannot publish a port, and the reverse proxy reaches RDF4J on
-  # 127.0.0.1:8081. Names from outside still resolve, and the host's own public
-  # ports stay reachable, as they are for anybody.
+  # stricter, but it cannot publish a port, and RDF4J is reached on 127.0.0.1:8081
+  # from the host, for maintenance and monitoring. Names from outside still resolve,
+  # and the host's own public ports stay reachable, as they are for anybody.
   rdf4j-backend:
     driver: bridge
     enable_ipv6: false

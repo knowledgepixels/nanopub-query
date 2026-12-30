@@ -29,8 +29,9 @@ services:
       # ----------------------------------------------------------------------
 
       # Public URL under which this Query instance will be reachable (with
-      # trailing slash). Only used in generated documentation, such as the
-      # OpenAPI pages of the /api queries:
+      # trailing slash). Used in generated documentation, such as the OpenAPI
+      # pages of the /api queries, and to recognise SERVICE clauses in /repo
+      # queries that name this instance, which then run on it:
       - NANOPUB_QUERY_URL=https://query.your.domain.com/
 
       # The Nanopub Registry this instance loads its nanopublications from

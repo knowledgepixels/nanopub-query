@@ -233,8 +233,9 @@ public class MainVerticle extends AbstractVerticle {
         final var collector = new MetricsCollector(metricsRegistry);
         metricsRouter.route("/metrics").handler(PrometheusScrapingHandler.create(metricsRegistry));
         // ----------
-        // This part is only used if the redirection is not done through Nginx.
-        // See nginx.conf and this bug report: https://github.com/eclipse-rdf4j/rdf4j/discussions/5120
+        // The /repo route. RDF4J's own requests for SERVICE clauses arrive here, and so do
+        // the public /repo requests, which the reverse proxy sends through the app (see
+        // nginx.conf).
         HttpProxy rdf4jProxy = HttpProxy.reverseProxy(httpClient);
         String proxy = Utils.getEnvString("RDF4J_PROXY_HOST", "rdf4j");
         int proxyPort = Utils.getEnvInt("RDF4J_PROXY_PORT", 8080);
@@ -253,38 +254,9 @@ public class MainVerticle extends AbstractVerticle {
         apiQueryGuard = ApiQueryGuard.fromEnvironment(queryTimeoutSeconds);
         vertx.setPeriodic(60_000, id -> apiQueryGuard.purge(System.currentTimeMillis()));
 
-        rdf4jProxy.addInterceptor(new ProxyInterceptor() {
-
-            @Override
-            @GeneratedFlagForDependentElements
-            public Future<ProxyResponse> handleProxyRequest(ProxyContext context) {
-                ProxyRequest request = context.request();
-                request.setURI(request.getURI().replaceAll("/", "_").replaceFirst("^_repo_", "/rdf4j-server/repositories/"));
-                request.setURI(Utils.appendQueryTimeout(request.getURI(), queryTimeoutSeconds));
-                // For later to try to get HTML tables out:
-//				if (request.headers().get("Accept") == null) {
-//					request.putHeader("Accept", "text/html");
-//				}
-//				request.putHeader("Accept", "application/json");
-                return ProxyInterceptor.super.handleProxyRequest(context);
-            }
-
-            @Override
-            @GeneratedFlagForDependentElements
-            public Future<Void> handleProxyResponse(ProxyContext context) {
-                ProxyResponse resp = context.response();
-                resp.putHeader("Access-Control-Allow-Origin", "*");
-                resp.putHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-                // For later to try to get HTML tables out:
-//				String acceptHeader = context.request().headers().get("Accept");
-//				if (acceptHeader != null && acceptHeader.contains("text/html")) {
-//					resp.putHeader("Content-Type", "text/html");
-//					resp.setBody(Body.body(Buffer.buffer("<html><body><strong>test</strong></body></html>")));
-//				}
-                return ProxyInterceptor.super.handleProxyResponse(context);
-            }
-
-        });
+        // Chooses the repository, lets only queries through and makes SERVICE clauses that
+        // name this instance run on it (see RepoProxyInterceptor).
+        rdf4jProxy.addInterceptor(RepoProxyInterceptor.forThisInstance(queryTimeoutSeconds));
         // ----------
 
         proxyRouter.route(HttpMethod.GET, "/repo").handler(req -> handleRedirect(req, "/repo"));
