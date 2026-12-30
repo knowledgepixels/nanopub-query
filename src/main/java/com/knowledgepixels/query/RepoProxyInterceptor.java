@@ -152,9 +152,7 @@ class RepoProxyInterceptor implements ProxyInterceptor {
 
     @Override
     public Future<Void> handleProxyResponse(ProxyContext context) {
-        ProxyResponse resp = context.response();
-        resp.putHeader("Access-Control-Allow-Origin", "*");
-        resp.putHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+        ProxyCors.allowAnyOrigin(context);
         return ProxyInterceptor.super.handleProxyResponse(context);
     }
 
