@@ -1,3 +1,22 @@
+## [1.34.3](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.2...nanopub-query-1.34.3) (2026-12-30)
+
+### Bug Fixes
+
+* **compose:** put RDF4J on a network of its own ([c6989c5](https://github.com/knowledgepixels/nanopub-query/commit/c6989c562b0d824a0415355621dab56ade93ae9c))
+* **repo:** run SERVICE clauses that name this instance on it ([8457f4b](https://github.com/knowledgepixels/nanopub-query/commit/8457f4b4c923327f19c3421be131c56e7b202dd7))
+
+### Tests
+
+* **api:** send requests through the /api proxy ([316b416](https://github.com/knowledgepixels/nanopub-query/commit/316b4161fa1a05b41bf4c5447c61ec6bd81decfb))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([ec74dab](https://github.com/knowledgepixels/nanopub-query/commit/ec74dabd3f9a856ab7453444bb72625e21e8e14f))
+
+### Refactoring
+
+* **api:** move the /api proxy interceptor into a class of its own ([cfd5071](https://github.com/knowledgepixels/nanopub-query/commit/cfd5071bb65d9beda034994df42f899da228d83a))
+
 ## [1.34.2](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.1...nanopub-query-1.34.2) (2026-12-28)
 
 ### Bug Fixes
