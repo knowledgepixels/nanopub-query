@@ -3,12 +3,16 @@
 # This script is needed so the main Java command doesn't get PID 1 and therefore
 # it can be killed on a negative healthcheck.
 
-# Ensure curl is available for the healthcheck. The eclipse/rdf4j-workbench
-# image (>=5.3.1-tomcat) ships without curl, which makes the healthcheck's
-# `curl ... || (pkill java)` branch fire on every probe and kills Tomcat
-# mid-deploy. Requires the container to start as root (see docker-compose.yml).
+# The healthcheck needs curl, and the image has to bring it: this container has no
+# route to the internet (see the networks in docker-compose.yml), so it cannot be
+# installed here. The eclipse/rdf4j-workbench images (>=5.3.1-tomcat) ship without
+# curl, and without it every probe fails, which with RDF4J_HEALTHCHECK_RESTART=on
+# kills Tomcat again and again. So stop here, before Tomcat starts, and say why.
 if ! command -v curl >/dev/null 2>&1; then
-    apt-get update && apt-get install -y --no-install-recommends curl
+    echo "init.sh: this image has no curl, which the healthcheck needs. Use an image" >&2
+    echo "init.sh: that has it, such as nanopub/rdf4j-workbench:6.0.0-lmdbpool4-curl" >&2
+    echo "init.sh: (see rdf4j-curl.Dockerfile). Not starting." >&2
+    exit 1
 fi
 
 # Limit how long rdf4j keeps its server logs. Its own logback.xml, written to the

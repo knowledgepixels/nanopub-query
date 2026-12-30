@@ -7,7 +7,7 @@ the [deployment rationale](deployment-rationale.md).
 
 ## Requirements
 
-A Linux host with Docker Engine and the Docker Compose plugin, and a reverse proxy for TLS (see
+A Linux host with Docker Engine 28 or later and the Docker Compose plugin, and a reverse proxy for TLS (see
 [nginx.conf](../nginx.conf)).
 
 For a sense of scale, as of September 2026, with about 93,000 nanopublications:
@@ -118,8 +118,10 @@ after upgrading, or older nanopublications stay in the old form.
 
 RDF4J is upgraded separately, via `RDF4J_IMAGE` and `RDF4J_IMAGE_TAG` in `.env`; set both, since the default image is
 `nanopub/rdf4j-workbench` while official releases are published as `eclipse/rdf4j-workbench`. Keep the default,
-`6.0.0-lmdbpool4`, unless you have read the [rationale](deployment-rationale.md#rdf4j-version): neither stock 6.0.0
-nor 6.1.0 is safe for this workload. Going from 5.x to 6.x requires a wipe and re-ingest.
+`6.0.0-lmdbpool4-curl`, unless you have read the [rationale](deployment-rationale.md#rdf4j-version): neither stock
+6.0.0 nor 6.1.0 is safe for this workload. Whatever image you use has to contain curl; see
+[the rationale](deployment-rationale.md#rdf4j-on-a-network-of-its-own). Going from 5.x to 6.x requires a wipe and
+re-ingest.
 
 ## Checking on an Instance
 

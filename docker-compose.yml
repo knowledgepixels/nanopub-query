@@ -54,6 +54,14 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    networks:
+      # Carries the app's default route, so it reaches the registry. The priority
+      # makes that explicit instead of leaving it to the order of the network names;
+      # rdf4j-backend leads nowhere outside the host. Needs Docker Engine 28 or later.
+      default:
+        gw_priority: 1
+      # The only network RDF4J is on (rationale: #rdf4j-on-a-network-of-its-own).
+      rdf4j-backend: {}
 
   rdf4j:
     # rdf4j 6.0.0 with the eclipse-rdf4j/rdf4j#5974 fixes. Neither stock 6.0.0 (store
@@ -61,10 +69,14 @@ services:
     # 5.x -> 6.x needs a wipe and re-ingest (rationale: #rdf4j-version). Override
     # RDF4J_IMAGE and RDF4J_IMAGE_TAG together: official releases are published as
     # eclipse/rdf4j-workbench.
-    image: ${RDF4J_IMAGE:-nanopub/rdf4j-workbench}:${RDF4J_IMAGE_TAG:-6.0.0-lmdbpool4}
+    # The image has to bring curl, which the healthcheck needs: this container has
+    # no route to the internet to install it at start (see networks below). The
+    # "-curl" tag is lmdbpool4 with curl added and nothing else changed, built from
+    # rdf4j-curl.Dockerfile. The official images have no curl.
+    image: ${RDF4J_IMAGE:-nanopub/rdf4j-workbench}:${RDF4J_IMAGE_TAG:-6.0.0-lmdbpool4-curl}
     restart: unless-stopped
-    # Root, so init.sh can install curl and re-chown the volumes; it drops to the
-    # tomcat user before starting the JVM.
+    # Root, so init.sh can re-chown the volumes; it drops to the tomcat user before
+    # starting the JVM.
     user: "0"
     environment:
       # Pool sizes for federated SERVICE calls: lowering them makes the federation
@@ -143,3 +155,21 @@ services:
         interval: 60s
         timeout: 60s
         start_period: 300s
+    # RDF4J evaluates the SERVICE clauses of a query itself, and the only address it
+    # needs for that is the query app's /repo route (NANOPUB_QUERY_INTERNAL_URL). So
+    # it sits on a network of its own that it shares with the query app only
+    # (rationale: #rdf4j-on-a-network-of-its-own).
+    networks:
+      - rdf4j-backend
+
+networks:
+  # No address translation for outgoing connections, so nothing on this network
+  # gets an answer from outside the host. A network with `internal: true` would be
+  # stricter, but it cannot publish a port, and the reverse proxy reaches RDF4J on
+  # 127.0.0.1:8081. Names from outside still resolve, and the host's own public
+  # ports stay reachable, as they are for anybody.
+  rdf4j-backend:
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
