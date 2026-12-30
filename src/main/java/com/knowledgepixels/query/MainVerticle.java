@@ -552,7 +552,8 @@ public class MainVerticle extends AbstractVerticle {
         HttpProxy grlcxProxy = HttpProxy.reverseProxy(httpClient);
         grlcxProxy.origin(proxyPort, proxy);
 
-        grlcxProxy.addInterceptor(new ApiProxyInterceptor(apiQueryGuard, queryTimeoutSeconds, this::releaseWhenDone));
+        grlcxProxy.addInterceptor(new ApiProxyInterceptor(apiQueryGuard, directQueryGuard, queryTimeoutSeconds,
+                this::releaseWhenDone));
         proxyRouter.route(HttpMethod.GET, "/api/*").handler(ProxyHandler.create(grlcxProxy));
 
         // Handle HEAD requests for all paths not already covered (e.g. /repo/* has its own HEAD handler).

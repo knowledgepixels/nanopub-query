@@ -5,7 +5,6 @@ import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
-import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.streams.ReadStream;
 import io.vertx.httpproxy.Body;
 import io.vertx.httpproxy.ProxyContext;
@@ -22,7 +21,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -229,27 +227,8 @@ class RepoProxyInterceptor implements ProxyInterceptor {
                             + ". Try again in " + refused.retryAfterSeconds() + " s.")));
             return Future.succeededFuture(response);
         }
-        releaseWhenDone(request.response(), (DirectQueryGuard.Admitted) admission);
+        guard.releaseWhenDone(request.response(), (DirectQueryGuard.Admitted) admission);
         return context.sendRequest();
-    }
-
-    /**
-     * Releases an admitted query once its response has ended or its connection has closed,
-     * whichever comes first. A closed connection counts as not completed: the caller
-     * (typically the edge, after 10 s) gave up, and RDF4J may still be evaluating the query.
-     */
-    private void releaseWhenDone(HttpServerResponse response, DirectQueryGuard.Admitted admitted) {
-        AtomicBoolean released = new AtomicBoolean(false);
-        response.endHandler(v -> {
-            if (released.compareAndSet(false, true)) {
-                guard.release(admitted, response.getStatusCode() < 500, System.currentTimeMillis());
-            }
-        });
-        response.closeHandler(v -> {
-            if (released.compareAndSet(false, true)) {
-                guard.release(admitted, false, System.currentTimeMillis());
-            }
-        });
     }
 
     /**
