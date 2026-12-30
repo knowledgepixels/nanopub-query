@@ -130,10 +130,8 @@ class ApiProxyInterceptor implements ProxyInterceptor {
             String queryParams = context.get("queryParams", String.class);
             logger.info("Query stats: path={} status={} durationMs={} params={}", queryPath, statusCode, durationMs, queryParams != null ? queryParams : "");
         }
-        ProxyResponse resp = context.response();
-        resp.putHeader("Access-Control-Allow-Origin", "*");
-        resp.putHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-        resp.putHeader("Content-Disposition", "inline");
+        ProxyCors.allowAnyOrigin(context);
+        context.response().putHeader("Content-Disposition", "inline");
         return ProxyInterceptor.super.handleProxyResponse(context);
     }
 

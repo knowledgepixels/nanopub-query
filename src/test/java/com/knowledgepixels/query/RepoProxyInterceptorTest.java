@@ -70,6 +70,7 @@ class RepoProxyInterceptorTest {
         proxy.origin(origin.actualPort(), "localhost");
         proxy.addInterceptor(interceptor());
         Router router = Router.router(vertx);
+        router.route().handler(MainVerticle.corsHandler());
         router.route(HttpMethod.GET, "/repo/*").handler(ProxyHandler.create(proxy));
         router.route(HttpMethod.POST, "/repo/*").handler(ProxyHandler.create(proxy));
         router.route(HttpMethod.HEAD, "/repo/*").handler(ProxyHandler.create(proxy));
@@ -120,6 +121,18 @@ class RepoProxyInterceptorTest {
         return client.send(HttpRequest.newBuilder(uri(pathAndQuery))
                 .header("Content-Type", contentType)
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    // ---- cross-origin requests ----
+
+    @Test
+    void answerToARequestFromAnotherOriginAllowsItOnce() throws Exception {
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(uri("/repo/full?query=" + enc(PLAIN_QUERY)))
+                .header("Origin", "https://example.org").GET().build(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(200, response.statusCode());
+        // A browser refuses an answer that carries this header twice.
+        assertEquals(List.of("*"), response.headers().allValues("Access-Control-Allow-Origin"));
     }
 
     // ---- which repository a request goes to ----

@@ -8,6 +8,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
 class MainVerticleGlobalHeadersTest {
@@ -184,6 +190,31 @@ class MainVerticleGlobalHeadersTest {
             } finally {
                 JellyNanopubLoader.lastSuccessfulBatchAtMs = saved;
             }
+        }
+    }
+
+    @Test
+    void exposesEveryStatusHeaderToPagesFromOtherOrigins() {
+        try (MockedStatic<TripleStore> mockedTripleStore = mockStatic(TripleStore.class);
+             MockedStatic<Utils> mockedUtils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            initializeStatusController(mockedTripleStore);
+            // Headers that are sent only in some cases have to be exposed in those cases too.
+            mockedUtils.when(() -> Utils.getRawEnv("NANOPUB_QUERY_TEST_INSTANCE")).thenReturn("true");
+
+            Map<String, String> sent = new LinkedHashMap<>();
+            HttpServerResponse response = mock(HttpServerResponse.class);
+            when(response.putHeader(anyString(), anyString())).thenAnswer(call -> {
+                sent.put(call.getArgument(0), call.getArgument(1));
+                return response;
+            });
+
+            MainVerticle.applyGlobalHeaders(response);
+
+            List<String> exposed = List.of(sent.get("Access-Control-Expose-Headers").split(", "));
+            List<String> status = sent.keySet().stream().filter(name -> name.startsWith("Nanopub-Query-")).toList();
+            assertEquals(status, exposed);
+            assertTrue(exposed.contains("Nanopub-Query-Status"));
+            assertTrue(exposed.contains("Nanopub-Query-Test-Instance"));
         }
     }
 

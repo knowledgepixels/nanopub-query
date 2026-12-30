@@ -96,6 +96,7 @@ class ApiProxyInterceptorTest {
         proxy.origin(origin.actualPort(), "localhost");
         proxy.addInterceptor(new ApiProxyInterceptor(guard, 60, (response, admitted) -> released.add(admitted)));
         Router router = Router.router(vertx);
+        router.route().handler(MainVerticle.corsHandler());
         router.route(HttpMethod.GET, "/api/*").handler(ProxyHandler.create(proxy));
         front = await(vertx.createHttpServer().requestHandler(router).listen(0, "localhost"));
     }
@@ -107,6 +108,19 @@ class ApiProxyInterceptorTest {
     private HttpResponse<String> get(String pathAndQuery) throws Exception {
         URI uri = URI.create("http://localhost:" + front.actualPort() + pathAndQuery);
         return client.send(HttpRequest.newBuilder(uri).GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void answerToARequestFromAnotherOriginAllowsItOnce() throws Exception {
+        startProxy(guardWithoutLimits());
+
+        URI uri = URI.create("http://localhost:" + front.actualPort() + API_CALL + ".csv" + PARAMS);
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(uri)
+                .header("Origin", "https://example.org").GET().build(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(200, response.statusCode());
+        // A browser refuses an answer that carries this header twice.
+        assertEquals(List.of("*"), response.headers().allValues("Access-Control-Allow-Origin"));
     }
 
     @Test

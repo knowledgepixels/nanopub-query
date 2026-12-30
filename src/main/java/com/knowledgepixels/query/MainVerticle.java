@@ -24,7 +24,9 @@ import java.io.InputStream;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -222,7 +224,7 @@ public class MainVerticle extends AbstractVerticle {
                         .setIdleTimeout(Utils.getEnvInt("NANOPUB_QUERY_VERTX_SERVER_IDLE_TIMEOUT", 300))
         );
         Router proxyRouter = Router.router(vertx);
-        proxyRouter.route().handler(CorsHandler.create().addOriginWithRegex(".*"));
+        proxyRouter.route().handler(corsHandler());
 
         // Metrics
         final var metricsHttpServer = vertx.createHttpServer();
@@ -792,22 +794,46 @@ public class MainVerticle extends AbstractVerticle {
     }
 
     /**
-     * Apply headers to the response that should be present for all requests.
+     * The handler that answers requests from other origins, preflight requests included: any
+     * origin may read what this service returns.
+     *
+     * @return the handler, to be the first on the router
+     */
+    static CorsHandler corsHandler() {
+        return CorsHandler.create().addOriginWithRegex(".*");
+    }
+
+    /**
+     * Apply headers to the response that should be present for all requests: the status
+     * headers, and the list of them for browsers. A page from another origin can read a
+     * response header only if Access-Control-Expose-Headers names it.
      *
      * @param response The response to which the headers should be applied.
      */
     static void applyGlobalHeaders(HttpServerResponse response) {
+        Map<String, String> headers = statusHeaders();
+        headers.forEach(response::putHeader);
+        response.putHeader("Access-Control-Expose-Headers", String.join(", ", headers.keySet()));
+    }
+
+    /**
+     * What this instance reports about itself with every response.
+     *
+     * @return the status headers, by name, in the order in which they are sent
+     */
+    static Map<String, String> statusHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
         var state = StatusController.get().getState();
-        response.putHeader("Nanopub-Query-Version", Utils.getVersion());
-        response.putHeader("Nanopub-Query-Status", state.state.toString());
-        response.putHeader("Nanopub-Query-Registry-Url", JellyNanopubLoader.registryUrl);
+        headers.put("Nanopub-Query-Version", Utils.getVersion());
+        headers.put("Nanopub-Query-Status", state.state.toString());
+        headers.put("Nanopub-Query-Registry-Url", JellyNanopubLoader.registryUrl);
         Long setupId = StatusController.get().getRegistrySetupId();
-        response.putHeader("Nanopub-Query-Registry-Setup-Id", setupId == null ? "" : setupId.toString());
-        response.putHeader("Nanopub-Query-Load-Counter", String.valueOf(state.loadCounter));
+        headers.put("Nanopub-Query-Registry-Setup-Id", setupId == null ? "" : setupId.toString());
+        headers.put("Nanopub-Query-Load-Counter", String.valueOf(state.loadCounter));
         // Advertised only when set, so consumers can tell that this instance loads
         // npx:ProtectedNanopub nanopubs and must not be treated as a public source.
         if (FeatureFlags.localInstance()) {
-            response.putHeader("Nanopub-Query-Local-Instance", "true");
+            headers.put("Nanopub-Query-Local-Instance", "true");
         }
         // Likewise advertised only when set. Says something about this instance, not
         // about its registry: a staging instance that mirrors production data does so
@@ -816,20 +842,20 @@ public class MainVerticle extends AbstractVerticle {
         // Nanopub-Query-Registry-Test-Instance below, which forwards what the
         // attached registry reports about itself.
         if (FeatureFlags.testInstance()) {
-            response.putHeader("Nanopub-Query-Test-Instance", "true");
+            headers.put("Nanopub-Query-Test-Instance", "true");
         }
         // Forward registry metadata headers
         String coverageTypes = JellyNanopubLoader.lastCoverageTypes;
-        response.putHeader("Nanopub-Query-Registry-Coverage-Types", coverageTypes != null ? coverageTypes : "all");
+        headers.put("Nanopub-Query-Registry-Coverage-Types", coverageTypes != null ? coverageTypes : "all");
         String coverageAgents = JellyNanopubLoader.lastCoverageAgents;
-        response.putHeader("Nanopub-Query-Registry-Coverage-Agents", coverageAgents != null ? coverageAgents : "viaSetting");
+        headers.put("Nanopub-Query-Registry-Coverage-Agents", coverageAgents != null ? coverageAgents : "viaSetting");
         String testInstance = JellyNanopubLoader.lastTestInstance;
         if (testInstance != null) {
-            response.putHeader("Nanopub-Query-Registry-Test-Instance", testInstance);
+            headers.put("Nanopub-Query-Registry-Test-Instance", testInstance);
         }
         String nanopubCount = JellyNanopubLoader.lastNanopubCount;
         if (nanopubCount != null) {
-            response.putHeader("Nanopub-Query-Registry-Nanopub-Count", nanopubCount);
+            headers.put("Nanopub-Query-Registry-Nanopub-Count", nanopubCount);
         }
         // Cached reads only. This method runs on the Vert.x event loop for every
         // inbound request, and the non-cached accessors fall back to a blocking store
@@ -842,11 +868,11 @@ public class MainVerticle extends AbstractVerticle {
         // they already are before the first load.
         Long loadedCount = NanopubLoader.getCachedLoadedNanopubCount();
         if (loadedCount != null) {
-            response.putHeader("Nanopub-Query-Loaded-Nanopub-Count", loadedCount.toString());
+            headers.put("Nanopub-Query-Loaded-Nanopub-Count", loadedCount.toString());
         }
         String loadedChecksum = NanopubLoader.getCachedLoadedNanopubChecksum();
         if (loadedChecksum != null) {
-            response.putHeader("Nanopub-Query-Loaded-Nanopub-Checksum", loadedChecksum);
+            headers.put("Nanopub-Query-Loaded-Nanopub-Checksum", loadedChecksum);
         }
         // Loader liveness over HTTP. The same value backs
         // registry.loader.last_successful_batch_age_seconds, but the metrics port is
@@ -870,7 +896,8 @@ public class MainVerticle extends AbstractVerticle {
         long lastBatchAt = JellyNanopubLoader.lastSuccessfulBatchAtMs;
         if (lastBatchAt != 0L) {
             long ageSeconds = Math.max(0L, (System.currentTimeMillis() - lastBatchAt) / 1000L);
-            response.putHeader("Nanopub-Query-Loader-Last-Success-Age-Seconds", String.valueOf(ageSeconds));
+            headers.put("Nanopub-Query-Loader-Last-Success-Age-Seconds", String.valueOf(ageSeconds));
         }
+        return headers;
     }
 }

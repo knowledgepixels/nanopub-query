@@ -19,6 +19,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -105,6 +106,9 @@ class HeadRequestTest {
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
             assertEquals("READY", response.headers().firstValue("Nanopub-Query-Status").orElse(null));
+            // A browser lets a page from another origin read only the headers named here.
+            String exposed = response.headers().firstValue("Access-Control-Expose-Headers").orElse("");
+            assertTrue(List.of(exposed.split(", ")).contains("Nanopub-Query-Status"), exposed);
             assertEquals(JellyNanopubLoader.registryUrl, response.headers().firstValue("Nanopub-Query-Registry-Url").orElse(null));
             assertEquals("999", response.headers().firstValue("Nanopub-Query-Registry-Setup-Id").orElse(null));
             assertEquals("42", response.headers().firstValue("Nanopub-Query-Load-Counter").orElse(null));

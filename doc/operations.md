@@ -133,6 +133,9 @@ re-ingest.
   curl -sI http://localhost:9393/ | grep -i '^nanopub-query'
   ```
 
+  The same headers are on the answers to `/api` and `/repo` requests, and
+  `Access-Control-Expose-Headers` names them, so a page in a browser can read them from another origin.
+
 - **Container health**: `docker compose ps` shows whether RDF4J's healthcheck passes. Failed probes are logged with
   timestamps in `data/info/`.
 - **Logs**: `docker compose logs -f query` for the loader, `docker compose logs -f rdf4j` for the store.
