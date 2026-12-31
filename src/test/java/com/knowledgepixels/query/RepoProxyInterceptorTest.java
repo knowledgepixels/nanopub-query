@@ -305,13 +305,47 @@ class RepoProxyInterceptorTest {
     }
 
     @Test
-    void serviceOnAnotherAddressIsLeftAlone() throws Exception {
+    void serviceOnAnotherAddressIsABadRequestHoweverItIsSent() throws Exception {
         String query = federated("https://query.elsewhere.example/repo/");
-        String uri = "/repo/spaces?query=" + enc(query);
 
-        assertEquals(200, get(uri).statusCode());
+        HttpResponse<String> byGet = get("/repo/spaces?query=" + enc(query));
+        HttpResponse<String> byForm = post("/repo/spaces", "application/x-www-form-urlencoded", "query=" + enc(query));
+        HttpResponse<String> byBody = post("/repo/spaces", "application/sparql-query", query);
 
-        assertEquals("/rdf4j-server/repositories/spaces?query=" + enc(query) + "&timeout=60", received.get(0).uri());
+        for (HttpResponse<String> response : List.of(byGet, byForm, byBody)) {
+            assertEquals(400, response.statusCode());
+            assertTrue(response.body().contains("<https://query.elsewhere.example/repo/meta>"), response.body());
+            assertTrue(response.body().contains(GENERIC), response.body());
+        }
+        assertTrue(received.isEmpty(), received.toString());
+    }
+
+    @Test
+    void serviceOnAnotherAddressNextToOneOnThisInstanceIsABadRequest() throws Exception {
+        String query = "select ?s where { service <" + GENERIC + "meta> { ?s ?p ?o } "
+                + "service <https://query.elsewhere.example/repo/full> { ?s ?q ?r } }";
+
+        assertEquals(400, get("/repo/spaces?query=" + enc(query)).statusCode());
+        assertTrue(received.isEmpty(), received.toString());
+    }
+
+    @Test
+    void serviceWithItsTargetInAVariableIsSentOn() throws Exception {
+        String query = "select ?s where { bind(iri(concat(\"" + INTERNAL + "type/\", \"abc\")) as ?repo) "
+                + "service ?repo " + INNER;
+
+        assertEquals(200, get("/repo/spaces?query=" + enc(query)).statusCode());
+
+        assertEquals(query, received.get(0).queryParam());
+    }
+
+    @Test
+    void theWordInAStringIsNoServiceClause() throws Exception {
+        String query = "select ?s where { ?s ?p \"service <https://query.elsewhere.example/repo/full> {\" }";
+
+        assertEquals(200, get("/repo/spaces?query=" + enc(query)).statusCode());
+
+        assertEquals(query, received.get(0).queryParam());
     }
 
     @Test
@@ -497,6 +531,18 @@ class RepoProxyInterceptorTest {
         for (CompletableFuture<HttpResponse<String>> r : running) {
             assertEquals(200, r.get(10, TimeUnit.SECONDS).statusCode());
         }
+    }
+
+    @Test
+    void requestsOfRdf4jItselfAreNotLookedAt() throws Exception {
+        HttpServer server = guarded();
+        String query = federated("https://query.elsewhere.example/repo/");
+
+        HttpResponse<String> response = client.send(query(server, "full", query).header(FROM_RDF4J, "yes").build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(200, response.statusCode());
+        assertEquals(1, received.size());
     }
 
     @Test

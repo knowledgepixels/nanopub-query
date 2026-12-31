@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  * Turns a request under /repo into a SPARQL query on one RDF4J repository, on the proxy
  * whose origin is RDF4J's Tomcat.
  *
- * <p>Five things happen here, on top of passing the request on:
+ * <p>Six things happen here, on top of passing the request on:
  * <ul>
  *   <li>Only the two forms {@code /repo/<name>} and {@code /repo/<kind>/<id>} are sent on,
  *       as the repositories {@code <name>} and {@code <kind>_<id>}. The origin is Tomcat as
@@ -44,6 +44,8 @@ import org.slf4j.LoggerFactory;
  *       instance-independent one and, if configured, its own public one) are replaced by
  *       the in-cluster address, as {@link GrlcSpec} does for /api queries. A federated
  *       query then runs on this instance, and RDF4J needs no route to anywhere else.</li>
+ *   <li>A query with a SERVICE clause that names any other endpoint is answered here with
+ *       400 ({@link ServiceTargets}).</li>
  *   <li>The evaluation limit of this instance is passed on to RDF4J. A caller may ask for
  *       a shorter one with a {@code timeout} parameter in the address, and never gets a
  *       longer one.</li>
@@ -86,6 +88,7 @@ class RepoProxyInterceptor implements ProxyInterceptor {
     private final int queryTimeoutSeconds;
     private final String internalRepoUrl;
     private final Pattern servicePattern;
+    private final Set<String> ownRepoUrls;
     private final DirectQueryGuard guard;
     private final Predicate<HttpServerRequest> sentByOrigin;
 
@@ -112,6 +115,9 @@ class RepoProxyInterceptor implements ProxyInterceptor {
         this.sentByOrigin = sentByOrigin;
         this.queryTimeoutSeconds = queryTimeoutSeconds;
         this.internalRepoUrl = internalRepoUrl;
+        Set<String> own = new LinkedHashSet<>(localRepoUrls);
+        own.add(internalRepoUrl);
+        this.ownRepoUrls = Set.copyOf(own);
         String alternatives = localRepoUrls.stream()
                 .filter(url -> !url.equals(internalRepoUrl))
                 .map(Pattern::quote)
@@ -208,7 +214,17 @@ class RepoProxyInterceptor implements ProxyInterceptor {
      */
     private Future<ProxyResponse> send(ProxyContext context, String repo, List<String> queries) {
         HttpServerRequest request = context.request().proxiedRequest();
-        if (guard == null || queries.isEmpty() || sentByOrigin.test(request)) {
+        if (queries.isEmpty() || sentByOrigin.test(request)) {
+            return context.sendRequest();
+        }
+        for (String text : queries) {
+            String outside = ServiceTargets.firstOutside(text, ownRepoUrls);
+            if (outside != null) {
+                logger.info("Refused query on repository {}: SERVICE clause for another endpoint", repo);
+                return answer(context, 400, "Bad request: " + ServiceTargets.refusal(outside) + ".");
+            }
+        }
+        if (guard == null) {
             return context.sendRequest();
         }
         String query = String.join("\n", queries);
