@@ -1,3 +1,13 @@
+## [1.34.7](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.6...nanopub-query-1.34.7) (2027-01-01)
+
+### Bug Fixes
+
+* **core-deps:** update dependency org.nanopub:nanopub to v1.111.0 ([0bebc7b](https://github.com/knowledgepixels/nanopub-query/commit/0bebc7bde392b04f009d9a0b221e702e6d5fa690))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([8418903](https://github.com/knowledgepixels/nanopub-query/commit/8418903eae24021898747ba74ef226c451a41858))
+
 ## [1.34.6](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.5...nanopub-query-1.34.6) (2027-01-01)
 
 ### Bug Fixes
