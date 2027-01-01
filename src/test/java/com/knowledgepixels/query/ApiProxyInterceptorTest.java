@@ -136,7 +136,14 @@ class ApiProxyInterceptorTest {
      * checked about it, so the caller chooses it.
      */
     private String inlineCall(String artifactCode) throws Exception {
-        String trig = Files.readString(new File(getClass().getResource("/openapi/fer_search.trig").toURI()).toPath());
+        return inlineCall(artifactCode, trig -> trig);
+    }
+
+    /**
+     * @param change what the caller changes in the test query before sending it
+     */
+    private String inlineCall(String artifactCode, java.util.function.UnaryOperator<String> change) throws Exception {
+        String trig = change.apply(Files.readString(new File(getClass().getResource("/openapi/fer_search.trig").toURI()).toPath()));
         return "/api/" + artifactCode + "/fer_search.csv" + PARAMS + "&_nanopub_trig="
                 + Base64.getUrlEncoder().encodeToString(trig.replace(ARTIFACT_CODE, artifactCode).getBytes(UTF_8));
     }
@@ -285,6 +292,39 @@ class ApiProxyInterceptorTest {
         assertEquals(1, received.size());
         assertEquals(1, released.size());
         verify(direct, never()).admit(anyString(), anyString(), anyInt(), anyLong());
+    }
+
+    // ---- SERVICE clauses for other endpoints ----
+
+    @Test
+    void queryWithAServiceClauseForAnotherEndpointIsABadRequest() throws Exception {
+        startProxy(guardWithoutLimits(), directGuard(serviceClauses()));
+        String own = "service <https://w3id.org/np/l/nanopub-query-1.1/repo/full>";
+        String other = "service <https://query.elsewhere.example/repo/full>";
+
+        HttpResponse<String> response = get(inlineCall("RA" + "y".repeat(43), trig -> {
+            assertTrue(trig.contains(own), "The test query is expected to have this SERVICE clause");
+            return trig.replace(own, other);
+        }));
+
+        assertEquals(400, response.statusCode(), response.body());
+        assertTrue(response.body().startsWith("Bad request: a SERVICE clause names <https://query.elsewhere.example/repo/full>"),
+                response.body());
+        assertTrue(received.isEmpty(), received.toString());
+        assertTrue(released.isEmpty());
+    }
+
+    @Test
+    void publishedQueryWithServiceClausesOnThisInstanceIsSentOn() throws Exception {
+        startProxy(guardWithoutLimits());
+        assertTrue(serviceClauses() > 0);
+
+        assertEquals(200, get(API_CALL + ".csv" + PARAMS).statusCode());
+
+        // Its targets, written out or built in a variable, are the in-cluster address by now.
+        assertTrue(received.get(0).body().contains("service <" + GrlcSpec.nanopubQueryInternalUrl + "repo/full>"),
+                received.get(0).body());
+        assertFalse(received.get(0).body().contains("w3id.org/np/l/nanopub-query-1.1/repo/"), received.get(0).body());
     }
 
     // ---- a query that comes inside the request ----

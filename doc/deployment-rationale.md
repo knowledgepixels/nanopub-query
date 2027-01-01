@@ -198,6 +198,13 @@ Either way the federated part of a query runs on the instance that received it. 
 proxy to send those requests through the app, as [nginx.conf](../nginx.conf) does; sent to RDF4J directly, they arrive
 there as written.
 
+A `SERVICE` clause that names any other endpoint is answered with `400` before the query starts, on `/api` and on
+`/repo` (issue #63). With [RDF4J on a network of its own](#rdf4j-on-a-network-of-its-own) such a clause could only
+wait for a connection that cannot be made; without that network it would send the query's data to an endpoint this
+instance knows nothing about. Only a target that is written out in the query is checked. A target in a variable is
+known only once the query runs and is left to RDF4J, and so is a query that the app cannot parse or that is longer
+than 100,000 characters.
+
 The RDF4J container gets the same variable for the healthcheck's federation probe (see [below](#healthcheck)), so the
 probe tests the real federation route. Set it explicitly empty to disable the probe.
 

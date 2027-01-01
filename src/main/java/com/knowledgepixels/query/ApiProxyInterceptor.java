@@ -26,6 +26,11 @@ class ApiProxyInterceptor implements ProxyInterceptor {
     // off: the query statistics dashboard reads them from the log.
     private static final Logger logger = LoggerFactory.getLogger(MainVerticle.class);
 
+    /**
+     * The address of the repositories of this instance as an expanded query names them.
+     */
+    private static final java.util.Set<String> OWN_REPO_URLS = java.util.Set.of(GrlcSpec.nanopubQueryInternalUrl + "repo/");
+
     private final ApiQueryGuard apiQueryGuard;
     private final DirectQueryGuard directQueryGuard;
     private final int queryTimeoutSeconds;
@@ -84,6 +89,16 @@ class ApiProxyInterceptor implements ProxyInterceptor {
                 // Variant 1:
                 req.putHeader("Content-Type", "application/sparql-query");
                 final String sparql = grlcSpec.expandQuery();
+                // The addresses that stand for this instance are the in-cluster one by now.
+                String outside = ServiceTargets.firstOutside(sparql, OWN_REPO_URLS);
+                if (outside != null) {
+                    logger.info("Refused API request {}: SERVICE clause for another endpoint",
+                            context.get("queryPath", String.class));
+                    return Future.succeededFuture(context.request().response()
+                            .setStatusCode(400)
+                            .putHeader("Content-Type", "text/plain")
+                            .setBody(Body.body(Buffer.buffer("Bad request: " + ServiceTargets.refusal(outside) + "."))));
+                }
                 req.setBody(Body.body(Buffer.buffer(sparql)));
                 // Variant 2:
                 //req.putHeader("Content-Type", "application/x-www-form-urlencoded");
