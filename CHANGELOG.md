@@ -1,3 +1,17 @@
+## [1.34.6](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.5...nanopub-query-1.34.6) (2027-01-01)
+
+### Bug Fixes
+
+* answer a SERVICE clause for another endpoint with 400 ([eb17508](https://github.com/knowledgepixels/nanopub-query/commit/eb175089d5c61e9a216210037bfee6bf876bb068))
+
+### Tests
+
+* make MetricsCollectorTest independent of the class order ([5289c85](https://github.com/knowledgepixels/nanopub-query/commit/5289c85173d2dcaabb19387d03fa32b0ba367ee0))
+
+### General maintenance
+
+* setting next snapshot version [skip ci] ([51caba7](https://github.com/knowledgepixels/nanopub-query/commit/51caba7aa9382d6a59e720371c4e1965a9566d8f))
+
 ## [1.34.5](https://github.com/knowledgepixels/nanopub-query/compare/nanopub-query-1.34.4...nanopub-query-1.34.5) (2026-12-30)
 
 ### Bug Fixes
