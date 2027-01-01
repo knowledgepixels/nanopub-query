@@ -4,9 +4,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
+import java.lang.reflect.Field;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -14,6 +16,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 class MetricsCollectorTest {
+
+    /**
+     * The gauges read from the resolver singleton, which a test class that ran
+     * earlier in the same JVM may have left with the figures of its last build.
+     */
+    @BeforeEach
+    void resetResolver() throws Exception {
+        Field f = AuthorityResolver.class.getDeclaredField("instance");
+        f.setAccessible(true);
+        f.set(null, null);
+    }
 
     @Test
     void constructWithNullMeterRegistryThrowsException() {
